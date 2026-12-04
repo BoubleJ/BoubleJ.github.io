@@ -1,0 +1,75 @@
+---
+date: "2026-07-16"
+title: "Supabase RLS 보안 이슈 정리"
+categories: ["Supabase", "Security", "Database"]
+summary: "RLS 가 꺼진 테이블이 자동 REST API 로 노출된다는 경고를 받고 정책 없이 RLS 만 켜서 대응한 과정을 정리했습니다."
+thumbnail: "./thumbnail.png"
+---
+
+> 작성일: 2026-07-16 · 프로젝트: job-tracker · Supabase 프로젝트 ref: `nbkimexjxqyrvfiuexks`
+
+## 1. 무슨 경고였나
+
+Supabase에서 **Critical: "Table publicly accessible / RLS not enabled"** (`rls_disabled_in_public`) 경고 메일이 도착.
+
+- 대상: `public` 스키마의 테이블들
+- 내용: **행 수준 보안(RLS, Row-Level Security)** 이 꺼져 있어, 프로젝트 URL과 공개 키만 알면 누구나 데이터를 읽기/수정/삭제할 수 있다는 경고.
+
+## 2. 왜 위험한가 (원인)
+
+Supabase는 테이블마다 **자동 REST API**(PostgREST)를 열어준다.
+
+```
+https://nbkimexjxqyrvfiuexks.supabase.co/rest/v1/<table>
+```
+
+이 API는 클라이언트 코드에 심는 **공개 `anon` 키**로 접근된다(사실상 누구나 알 수 있는 값).
+원래는 **RLS가 이 접근을 기본 차단**하는데, 테이블에 RLS가 꺼져 있으면 → **anon 키만으로 전체 데이터 접근 가능** → Critical.
+
+## 3. 이 프로젝트에서 실제 노출도
+
+- 이 앱은 **anon 키 / REST API를 전혀 사용하지 않는다.** Drizzle ORM이 `DATABASE_URL`(Postgres 커넥션 풀러)로 **직접 접속**한다.
+- 하지만 Supabase가 자동으로 열어둔 REST API는 앱 사용 여부와 무관하게 살아 있으므로, **RLS가 꺼져 있으면 그 경로로 데이터가 노출**된다.
+
+## 4. 진단 결과
+
+| 항목 | 값 |
+|---|---|
+| 앱 접속 역할 | `postgres` |
+| `rolbypassrls` | **true** (RLS 우회) |
+| RLS 상태(조치 전) | 6개 테이블 전부 **비활성** |
+| 테이블 소유자 | `postgres` |
+
+핵심: 앱이 쓰는 `postgres` 역할은 **`bypassrls = true`** → **RLS를 켜도 앱은 전혀 영향받지 않는다.**
+따라서 "RLS만 켜면 구멍은 막히고 앱은 그대로" 인 안전한 상황.
+
+## 5. 적용한 조치
+
+정책(policy) 없이 **RLS만 활성화**. 정책이 없으면 anon/authenticated(REST API)는 **기본 차단(deny-all)**, 앱(postgres·bypassrls)은 정상 동작.
+
+```sql
+ALTER TABLE public.companies           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.job_postings        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.applications        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.application_events  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.gmail_sync_state    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.processed_messages  ENABLE ROW LEVEL SECURITY;
+```
+
+## 6. 검증
+
+- 6개 테이블 모두 `relrowsecurity = true` 확인.
+- RLS 활성화 **후에도 앱 읽기 정상**: 지원 39건 / 이벤트 69건 / 공고 274건 조회 성공.
+- 즉 REST API 경로는 차단, 앱의 직접 Postgres 접속은 정상.
+
+## 7. 남은 참고사항
+
+- **데이터는 건드리지 않음.** RLS 플래그만 켠 것이라 안전하고, 되돌리려면 각 테이블에 `DISABLE ROW LEVEL SECURITY` 실행하면 원복.
+- 지금은 **"앱만 접근"** 모델이라 테이블별 정책(policy)을 따로 만들 필요 없음.
+- **나중에** 브라우저에서 Supabase `anon` 키로 직접 조회/쓰기하는 기능을 넣게 되면, 그때는 테이블별로 RLS **정책을 추가**해야 함 (예: 인증 사용자만, 본인 데이터만 등).
+- Supabase 대시보드 재검사: **Advisors → Security** 에서 재실행하면 경고가 사라졌는지 확인 가능.
+- **DB 마이그레이션 파일로 저장 여부는 아직 미결정** — 현재는 라이브 DB에만 적용됨. 새 DB를 세팅할 일이 있으면 위 SQL을 마이그레이션에 포함시키는 것을 권장.
+
+## 8. 한 줄 요약
+
+> `public` 테이블에 RLS가 꺼져 있어 Supabase 자동 REST API(anon 키)로 데이터가 노출될 수 있던 이슈. 앱은 `postgres`(bypassrls)로 직접 접속하므로, **6개 테이블에 RLS를 켜서 REST 경로만 차단**하고 앱 기능은 그대로 유지 — 조치 완료.

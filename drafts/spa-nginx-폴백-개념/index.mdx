@@ -1,0 +1,89 @@
+---
+date: "2026-07-27"
+title: "SPA는 왜 어떤 주소로 접속해도 index.html을 200으로 응답하는가"
+categories: ["nginx", "SPA", "Routing"]
+summary: "nginx 폴백이 없는 JS 파일 요청에도 index.html 을 응답해 Unexpected token 에러가 나는 이유와 보완 방법을 정리했습니다."
+thumbnail: "./thumbnail.png"
+---
+
+> nginx SPA 폴백의 개념과 부작용
+
+## 1. 배경 — SPA에서는 주소와 파일이 분리되어 있다
+
+전통적인 웹(PHP·JSP 등)에서는 URL이 서버의 실제 파일과 1:1로 대응된다. `/display/banner.php`로 접속하면 서버에 실제로 그 파일이 있고, 서버가 그 파일을 실행해 HTML을 만들어 응답한다. 주소마다 서버에 대응하는 파일이 존재한다.
+
+SPA는 다르다. 배포 산출물에 있는 파일은 다음이 전부다.
+
+```
+dist/
+├── index.html
+├── assets/   (JS·CSS 청크)
+└── js/
+```
+
+`/display/banner`라는 파일이나 폴더는 서버 어디에도 없다. 배너 목록 화면은 파일이 아니라 index.html이 로드한 자바스크립트(Vue)가 브라우저 안에서 그려내는 것이고, 주소창의 `/display/banner`는 서버의 파일 경로가 아니라 **Vue Router가 해석하는 논리적 이름표**일 뿐이다.
+
+여기서 문제가 생긴다. 사용자가 이 주소를 북마크해 두었다가 직접 접속하거나 해당 화면에서 새로고침하면, 브라우저는 SPA 여부와 무관하게 서버에 `GET /display/banner`를 그대로 요청한다. 서버에 그런 파일은 없으므로, 아무 대비가 없다면 멀쩡한 주소인데도 404 에러 페이지가 뜬다.
+
+## 2. SPA 폴백 — 모든 SPA 배포가 쓰는 보편 패턴
+
+위의 404 문제를 해결하는 것이 nginx의 SPA 폴백 설정이다:
+
+```nginx
+location / {
+    try_files $uri /index.html;   # 요청 경로에 파일이 없으면 index.html을 200으로 응답
+}
+```
+
+무슨 주소로 접속하든 파일이 없으면 index.html을 응답해 일단 앱을 띄우고, 어느 화면을 보여줄지는 브라우저 안의 Vue Router가 주소창을 읽어 결정하게 한다.
+
+실제로 `/display/banners/mrblue/1` 같은 라우트 주소에서 새로고침하면, Network 탭의 문서 응답은 index.html이지만 화면은 정상적으로 뜬다. 흐름은 다음과 같다.
+
+1. 새로고침 → 브라우저가 서버에 `GET /display/banners/mrblue/1`을 요청한다.
+2. nginx: 해당 파일이 없으므로 폴백으로 index.html을 응답한다.
+3. 브라우저: HTML 문서를 받았으니 문서로 렌더링하고, 진입 JS를 로드해 Vue 앱이 부팅된다.
+4. Vue Router가 주소창의 경로를 읽어 배너 페이지를 그린다.
+
+이것이 SPA에서 "어떤 주소로 접속해도, 새로고침해도 앱이 뜨는" 이유이며, nginx뿐 아니라 모든 정적 호스팅(S3+CloudFront, Vercel 등)에 같은 개념의 설정이 존재하는 보편적인 패턴이다.
+
+## 3. 부작용 — 같은 index.html 응답이 정상도 되고 에러도 된다
+
+폴백의 규칙은 "요청 경로에 파일이 없으면 index.html"이 전부라서, **페이지 주소 요청과 JS 파일 요청을 구분하지 못한다.** 존재하지 않는 JS 파일 요청(예: `/assets/BannerList-abc.js`)에도 똑같이 index.html을 200 OK로 응답한다.
+
+브라우저가 자바스크립트를 기대한 자리에 HTML이 오면, 받은 내용을 자바스크립트로 실행하려다 HTML의 첫 글자 `<`(`<!doctype html>`)가 자바스크립트 문법에 없는 문자라서 첫 글자에서 바로 실패한다. 이것이 `Uncaught SyntaxError: Unexpected token '<'` 에러의 정체다.
+
+즉 **완전히 동일한 index.html 응답**이 문맥에 따라 정반대의 결과를 낳는다.
+
+| | 페이지 요청 (주소창·새로고침) | 스크립트 요청 (`<script>`·`import()`) |
+|---|---|---|
+| 브라우저가 기대하는 것 | HTML 문서 | 자바스크립트 |
+| index.html 응답의 결과 | 정상 — 앱이 떠서 라우터가 화면을 그림 | 에러 — HTML을 JS로 해석하다 실패 |
+
+nginx는 두 요청을 구분하지 못하고 같은 답을 주는데, 그 답이 페이지 요청에는 정답이고 스크립트 요청에는 오답인 것이다.
+
+## 4. 정석 보완 설정
+
+폴백을 유지하면서 부작용만 막는 방법은, 정적 자산 경로를 폴백에서 제외하고 캐시 정책으로 역할을 나누는 것이다.
+
+```nginx
+location /assets/ {
+    try_files $uri =404;   # JS 요청에 HTML 대신 404를 응답
+    add_header Cache-Control "public, max-age=31536000, immutable";
+}
+location / {
+    try_files $uri /index.html;
+    add_header Cache-Control "no-cache";   # index.html은 접속마다 서버에 재검증
+}
+```
+
+- 해시가 붙은 청크(`/assets/`)는 "같은 이름 = 같은 내용"이 보장되므로 장기 캐싱하고, 없으면 정직하게 404를 응답한다.
+- 이름표 역할을 하는 index.html은 항상 최신이어야 하므로 매 접속 재검증한다. (변경이 없으면 304로 응답되어 비용이 거의 없다.)
+
+프론트엔드에서도 청크 로드 실패를 방어할 수 있다. Vite 기준:
+
+```ts
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  window.location.reload();   // 무한 새로고침 방지 가드(sessionStorage 플래그) 권장
+});
+```

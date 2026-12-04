@@ -1,0 +1,191 @@
+---
+date: "2026-07-03"
+title: "Next.js 미들웨어와 라우트 핸들러의 Redirect와 Response와 Request 정리"
+categories: ["Next.js", "Routing"]
+summary: "NextResponse.redirect 와 next/navigation 의 redirect 가 어떻게 다르게 동작하는지와 NextResponse 와 NextRequest 의 쓰임을 정리했습니다."
+thumbnail: "./thumbnail.png"
+---
+
+> App Router 기준. 세션 쿠키 인증 구조 맥락 포함.
+
+---
+
+## 1. 리다이렉트 두 가지: `NextResponse.redirect()` vs `next/navigation`의 `redirect()`
+
+핵심 차이는 **동작 레이어**와 **리다이렉트 전달 방식**이다.
+
+| 구분 | `NextResponse.redirect()` | `redirect()` (next/navigation) |
+|------|---------------------------|-------------------------------|
+| import | `next/server` | `next/navigation` |
+| 동작 시점 | 요청이 라우트에 도달하기 **전** (엣지 레이어) | 서버 컴포넌트 렌더 / 서버 액션 / 라우트 핸들러 **내부** |
+| 전달 방식 | `Response` 객체를 만들어 **`return`** | 내부적으로 `NEXT_REDIRECT` 에러를 **`throw`** |
+| 호출 이후 코드 | 실행됨 (명시적 return 전까지) | 실행 안 됨 (예외로 제어 흐름 끊김) |
+| URL 형식 | 절대 URL 필요 (`new URL('/login', request.url)`) | 상대 경로(`/login`) 허용 |
+| 기본 상태 코드 | 307 | 렌더 중 307, 서버 액션 내 303 (영구이동은 `permanentRedirect()` = 308) |
+
+### 실무 주의점
+
+- **try/catch 주의**: `redirect()`는 throw 기반이라, 전체를 감싼 try/catch 안에서 호출하면 의도치 않게 잡힌다. catch에서 `isRedirectError`로 걸러 re-throw 하거나, try 블록 바깥에서 호출한다. *(미들웨어를 제외한 모든 환경 공통)*
+
+### 용도 구분
+
+- **미들웨어 리다이렉트** → 렌더 전 광범위한 게이팅. 세션 쿠키 검증, 로케일 분기, A/B 등. matcher로 매칭된 모든 요청에 걸리므로 로직이 무거우면 비용도 큼.
+- **`redirect()`** → 렌더 도중 fetch한 데이터나 mutation 결과에 따른 조건부 분기. 서버 컴포넌트에서 권한 조회 후 분기, 서버 액션에서 폼 제출 처리 후 이동 등.
+- **클라이언트 컴포넌트 이벤트 핸들러** → 둘 다 아니라 `useRouter().push()`.
+
+---
+
+## 2. 라우트 핸들러에서는 둘 다 사용 가능
+
+라우트 핸들러는 `redirect()`가 정식 지원되는 실행 환경(서버 컴포넌트 · 서버 액션 · 라우트 핸들러)이다. 다만 **더 자연스러운 쪽은 `NextResponse.redirect()`** — 라우트 핸들러 자체가 "Response를 반환한다"는 모델 위에서 동작하기 때문. 반환 방식이라 상태 코드 · 헤더 · 쿠키를 응답 객체에 직접 붙여 내보낼 수 있어 제어가 명확하다.
+
+```ts
+export async function GET(request: Request) {
+  const response = NextResponse.redirect(new URL('/login', request.url))
+  response.cookies.set('session', '', { maxAge: 0 }) // 같은 응답에 쿠키 조작
+  return response
+}
+```
+
+### 선택 기준
+
+- **응답에 쿠키/헤더를 같이 실어야 함** (세션 발급 · 만료 등) → `NextResponse.redirect()`. *세션 쿠키 인증 구조에선 보통 이쪽.*
+- **공유 유틸에서 조건 분기로 던지고 끝, 상대 경로 편의 필요** → `redirect()`.
+
+> `redirect()`는 라우트 핸들러에서도 동작하지만, 그 응답 객체에 쿠키·헤더를 붙이려면 `cookies()`(next/headers)를 따로 호출해야 해서 흐름이 한 겹 더 암묵적이 된다.
+
+---
+
+## 3. `NextResponse` 객체란?
+
+**웹 표준 `Response`(Fetch API)를 상속해서 Next.js 전용 기능을 얹은 클래스.** `next/server`에서 import.
+
+관계: **`Response` ⊂ `NextResponse`**
+
+### 정적 메서드 (응답 생성용)
+
+- `NextResponse.redirect(url)` — 리다이렉트 응답 생성
+- `NextResponse.rewrite(url)` — 브라우저 URL은 그대로 두고 내부적으로 다른 경로를 렌더 (리다이렉트와 다름)
+- `NextResponse.next()` — 미들웨어에서 "가로채지 않고 다음으로 통과" (네이티브 Response엔 없는 미들웨어 전용 개념)
+- `NextResponse.json(data)` — JSON 응답 생성
+
+### 인스턴스 기능
+
+- `.cookies` — 쿠키 읽기/설정/삭제를 객체 API로 제어. 네이티브 Response는 `Set-Cookie` 헤더를 문자열로 직접 다뤄야 하는데 이걸 감싸줌.
+
+```ts
+const response = NextResponse.next()
+response.cookies.set('session', token, { httpOnly: true })
+return response
+```
+
+> 세션 쿠키를 응답에 같이 실으려고 `NextResponse.redirect()`를 쓰는 이유가 바로 이 `.cookies` API 때문. 리다이렉트 응답 객체에 곧바로 쿠키를 붙일 수 있음.
+
+---
+
+## 4. `Response`는 "fetch 결과"만이 아니다
+
+`Response`는 **HTTP 응답을 표현하는 클래스**일 뿐, 두 방향 모두에서 쓰인다.
+
+- **받는 쪽**: `const res = await fetch(url)` → `res`가 `Response`. 남이 보낸 응답을 내가 받음.
+- **만드는 쪽**: `return new Response('hello')` → 내가 응답을 직접 생성해 클라이언트에게 보냄.
+
+따라서 **`NextResponse`는 어디서 요청해서 받는 게 아니라, 서버가 새로 만들어 브라우저로 내보내는 응답 객체**다. fetch해서 받는 응답이 아니라, 내가 작성해서 보내는 응답 — 방향이 반대.
+
+```
+브라우저 ──(요청)──> [미들웨어/라우트핸들러] ──(응답)──> 브라우저
+              request 받음        NextResponse 만들어서 return
+```
+
+`Response`/`NextResponse`는 "응답을 담는 그릇"이고, **받을 때(fetch)** 도 **채워서 보낼 때(서버 return)** 도 쓸 수 있다. 미들웨어·라우트 핸들러에서의 `NextResponse`는 후자.
+
+---
+
+## 5. 미들웨어 · 라우트 핸들러는 어디서 실행되는가
+
+둘 다 **서버 쪽에서 실행**되지만 런타임이 다르다.
+
+### 미들웨어
+
+- 기본적으로 **Edge 런타임**. Node.js 풀 서버가 아닌, 요청 경계(edge)에서 도는 가벼운 환경.
+- 모든 요청이 라우트에 도달하기 **전에** 먼저 거침 (길목 검문소).
+- Node.js 전용 API(`fs`, 일부 native 모듈) 사용 불가. Web 표준 API 위주. → 세션 쿠키 검증 같은 가벼운 로직이 적합한 이유.
+
+### 라우트 핸들러
+
+- `app/api/.../route.ts`. 기본은 **Node.js 런타임**.
+- `export const runtime = 'edge'`로 Edge 전환 가능.
+- DB 접근, 무거운 라이브러리 등 풀 서버 기능이 필요한 작업이 여기.
+
+### 배포 환경별 "서버"의 실체
+
+- **직접 운영(self-host)**: `next start`로 띄운 Node.js 프로세스가 그 서버. 미들웨어·라우트 핸들러 모두 그 안에서 동작.
+- **Vercel 등 플랫폼**: 미들웨어는 엣지 네트워크, 라우트 핸들러는 서버리스(또는 엣지) 함수로 각각 배포. 물리적으로 다른 위치일 수 있음.
+
+### 실행 흐름
+
+```
+브라우저
+  │ 요청
+  ▼
+[Edge: 미들웨어]  ← 가장 먼저, 통과/리다이렉트/rewrite 결정
+  │ 통과(next())
+  ▼
+[Node.js: 라우트 핸들러 또는 페이지 렌더링]  ← 실제 처리
+  │ 응답
+  ▼
+브라우저
+```
+
+> 같은 레포에 섞여 있어도 **클라이언트 컴포넌트(`'use client'`)는 브라우저**에서, **미들웨어·라우트 핸들러·서버 컴포넌트는 서버**에서 실행된다. 파일 위치가 아니라 실행 장소가 갈린다.
+
+---
+
+## 6. 미들웨어의 `request`(NextRequest)에는 뭐가 들어있나
+
+`NextRequest`도 **웹 표준 `Request`를 상속해서 Next 편의 기능을 얹은 것.**
+
+### 웹 표준 Request에서 온 것
+
+- `request.url` — 요청 전체 URL 문자열
+- `request.method` — `GET`, `POST` 등
+- `request.headers` — 헤더(`Headers` 객체). `request.headers.get('user-agent')`
+- `request.body` — 요청 본문 스트림. 단, 미들웨어에선 보통 읽지 않음 (엣지에서 스트림 소비는 부담)
+
+### NextRequest가 더한 것
+
+- `request.nextUrl` — URL을 파싱한 객체 (가장 자주 씀)
+  - `.pathname` — 경로 (`/dashboard`)
+  - `.searchParams` — 쿼리스트링을 `URLSearchParams`로
+  - `.origin`, `.href` 등
+- `request.cookies` — 쿠키를 객체 API로. `request.cookies.get('session')?.value`
+- `request.geo` — 요청자 지역 정보 (플랫폼 지원 시)
+- `request.ip` — 요청자 IP
+
+```ts
+export function middleware(request: NextRequest) {
+  const { pathname } = request.nextUrl
+  const session = request.cookies.get('session')?.value
+
+  if (!session && pathname.startsWith('/dashboard')) {
+    return NextResponse.redirect(new URL('/login', request.nextUrl))
+  }
+  return NextResponse.next()
+}
+```
+
+### 주의: "브라우저가 보낸 것" ≠ "신뢰할 수 있는 것"
+
+`headers`, `cookies`, `url`은 모두 **클라이언트가 보낸 값**이라 위변조 가능. 인증 맥락에서는 쿠키 값을 그대로 믿으면 안 되고 **서명/암호화된 세션 토큰을 검증**하는 절차가 필요하다. `nextUrl.pathname` 같은 라우팅 정보는 Next가 채워줘 비교적 안전하지만, 헤더·쿠키 값은 "받은 데이터일 뿐 검증 대상"으로 봐야 한다.
+
+> `request.geo`, `request.ip`는 실행 플랫폼(Vercel 등)이 채워주는 값. self-host 환경에서는 직접 헤더(`x-forwarded-for` 등)에서 뽑아 써야 할 수 있다.
+
+---
+
+## 요약 한 장
+
+- **리다이렉트**: 미들웨어 = `return NextResponse.redirect()` (엣지, 렌더 전 게이팅) / 서버 내부 = `redirect()` (throw, 렌더 중 분기)
+- **`NextResponse`**: 표준 `Response` 상속. `.next()` · `.rewrite()` · `.cookies`가 차별점. 서버가 **만들어 보내는** 응답 객체.
+- **`Response`**: fetch로 **받을 때** 도, 서버가 **보낼 때** 도 쓰는 "응답 그릇".
+- **실행 위치**: 미들웨어(Edge) → 라우트 핸들러/페이지(Node.js). 모두 서버. 클라이언트 컴포넌트만 브라우저.
+- **`NextRequest`**: 표준 `Request` 상속. `nextUrl` · `cookies`가 편의 기능. 클라이언트가 보낸 값은 검증 대상.

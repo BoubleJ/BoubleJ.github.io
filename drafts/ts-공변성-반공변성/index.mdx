@@ -1,0 +1,204 @@
+---
+date: "2026-07-30"
+title: "TypeScript 공변성과 반공변성"
+categories: ["TypeScript"]
+summary: "객체 속성과 반환값은 공변으로 함수 파라미터는 반공변으로 할당 방향이 정해지는 이유를 정리했습니다."
+thumbnail: "./thumbnail.png"
+---
+
+## 핵심 개념
+
+| 구분 | 허용 방향 | 적용 대상 |
+|---|---|---|
+| 공변성(Covariance) | 좁은 타입 → 넓은 타입 | 객체 속성, 함수 **반환값**, 배열 |
+| 반공변성(Contravariance) | 넓은 타입 → 좁은 타입 | 함수 **파라미터** |
+
+### "넓다 / 좁다"의 기준
+
+속성 개수가 아니라 **값의 집합 크기**로 판단한다.
+
+```ts
+{ name: string }              // 넓은 타입 (속성이 적을수록 들어갈 수 있는 값이 많음)
+{ name: string; age: number } // 좁은 타입
+```
+
+`{ name, age }` 객체는 `{ name }` 타입에 들어갈 수 있지만, 반대는 불가능하다. 즉 좁은 타입이 넓은 타입의 부분집합이다.
+
+### 판단 기준: 타입이 거짓말을 하지 않는가
+
+변성 규칙의 근거는 하나로 요약된다.
+
+> **타입이 약속한 것은 런타임에 반드시 존재해야 한다.**
+
+런타임 값이 타입의 약속을 포함하면 안전(sound)하고, 부족하면 위험(unsound)하다. 여분이 더 있는 것은 약속을 깨뜨리지 않으므로 문제가 없다.
+
+---
+
+## 공변성 — 객체, 반환값
+
+### 객체
+
+좁은 타입을 넓은 타입 자리에 할당할 수 있다.
+
+```ts
+const user = { name: "yesme", age: 365 };
+const a: { name: string } = user; // OK
+```
+
+⚠️ 단, **객체 리터럴을 직접 할당하면 에러**가 난다.
+
+```ts
+const a: { name: string } = { name: "yesme", age: 365 };
+// Error: Object literal may only specify known properties
+```
+
+이것은 공변성 규칙이 아니라 **잉여 속성 검사(Excess Property Check)** 때문이다. 오타로 인한 실수를 잡으려고 리터럴에만 적용되는 별도 규칙이라, 변수를 한 번 거치면 통과한다.
+
+### 반환값
+
+```ts
+type GetUser = () => { name: string };
+
+const fn: GetUser = () => ({ name: "yesme", age: 365 }); // OK
+```
+
+**왜 안전한가**
+
+```ts
+const result = fn();
+// 타입:   { name: string }
+// 런타임: { name: "yesme", age: 365 }
+
+result.name; // OK
+result.age;  // Error: Property 'age' does not exist on type '{ name: string }'
+```
+
+호출자가 접근할 수 있는 속성은 타입상 `name`뿐이다. `age`의 존재조차 알 수 없다. 타입이 주장하는 내용(`name`이 string으로 존재)은 런타임에서 전부 참이므로 안전하다.
+
+`result.age` 에러는 안전의 *결과*가 아니라 그 안전을 **지키는 장치**다. 허용했다면 같은 타입의 다른 구현이 들어온 순간 무너진다.
+
+```ts
+let fn: GetUser = () => ({ name: "yesme", age: 365 });
+fn = () => ({ name: "kim" }); // 이것도 GetUser 타입에 부합
+fn().age;                     // 허용했다면 → undefined
+```
+
+### 반대 방향은 위험
+
+```ts
+type GetUser = () => { name: string; age: number };
+
+const fn: GetUser = () => ({ name: "yesme" }); // Error
+
+const result = fn();
+result.age.toFixed(); // 타입상 number지만 런타임엔 undefined → 터짐
+```
+
+약속보다 **덜** 주는 경우다. 호출자는 `age`가 있다고 믿고 접근하는데 실제로는 없다.
+
+| | 타입이 말하는 것 | 런타임 실제 | 결과 |
+|---|---|---|---|
+| 더 주는 경우 | `{ name }` | `{ name, age }` | 타입 주장 전부 참 → **safe** |
+| 덜 주는 경우 | `{ name, age }` | `{ name }` | `age` 주장이 거짓 → **unsound** |
+
+---
+
+## 반공변성 — 파라미터
+
+파라미터는 반대 방향이다. **넓은 타입만 좁은 타입 자리에 들어갈 수 있다.**
+
+```ts
+type NameFn = (value: { name: string }) => unknown;
+
+function userInfo(value: { name: string; age: number }) {
+  return value.age;
+}
+
+const nameInfo: NameFn = userInfo; // Error
+```
+
+**왜 위험한가**
+
+`nameInfo`는 `NameFn` 타입이므로 호출하는 쪽에서 `{ name: "kim" }`만 넘겨도 된다. 그런데 실제 실행되는 몸통은 `userInfo`라서 `value.age`에 접근하고, 런타임에 `undefined`가 나온다.
+
+```ts
+nameInfo({ name: "kim" }); // 타입 검사 통과 → 런타임에 age 접근 실패
+```
+
+파라미터를 좁히면 **함수 몸통이 요구하는 것보다 부실한 값이 들어올 수 있다.**
+
+### 반대 방향은 안전
+
+```ts
+type UserFn = (value: { name: string; age: number }) => unknown;
+
+const fn: UserFn = (value: { name: string }) => value.name; // OK
+```
+
+호출자가 `{ name, age }`를 다 넘겨주는데 함수가 `name`만 쓰는 것은 문제가 없다. 함수 몸통이 요구하는 것을 호출자가 항상 채워줄 수 있기 때문이다.
+
+---
+
+## 한 줄 요약
+
+| 위치 | 안전한 방향 |
+|---|---|
+| 반환값 | 약속한 것보다 **더** 주는 건 OK, **덜** 주는 건 NG |
+| 파라미터 | 약속한 것보다 **넓게** 받는 건 OK, **좁게** 받는 건 NG |
+
+데이터 흐름 방향이 반대이기 때문이다. 파라미터는 외부에서 들어오는 **입력**, 반환값은 외부로 나가는 **출력**이므로 안전한 방향도 서로 반대가 된다.
+
+---
+
+## 실무 주의사항
+
+### 1. `strictFunctionTypes` 옵션
+
+파라미터 반공변성 검사는 이 옵션이 켜져 있어야 동작한다. 꺼져 있으면 양방향 모두 허용된다. `strict: true`에 포함되어 있다.
+
+### 2. 메서드 축약 문법은 검사되지 않는다
+
+```ts
+interface Handlers {
+  onEvent(v: { name: string }): void;      // 검사 X
+  onEvent2: (v: { name: string }) => void; // 반공변 검사 O
+}
+```
+
+`strictFunctionTypes`를 켜도 메서드 문법은 예외다. `Array<T>`의 `push`, `indexOf` 등이 `T`를 파라미터로 받는데 배열은 공변적으로 동작해야 하므로, 레거시 호환을 위해 의도적으로 남겨둔 구멍이다.
+
+**새로 정의하는 인터페이스는 프로퍼티 문법을 쓰는 편이 안전하다.**
+
+```ts
+// 권장
+interface Props {
+  onChange: (e: ChangeEvent) => void;
+}
+
+// 검사가 느슨해짐
+interface Props {
+  onChange(e: ChangeEvent): void;
+}
+```
+
+### 3. 배열의 공변성은 unsound하다
+
+```ts
+const users: { name: string; age: number }[] = [{ name: "a", age: 1 }];
+const names: { name: string }[] = users; // OK
+
+names.push({ name: "b" });               // OK지만 users에 age 없는 값이 섞임
+users[1].age.toFixed();                  // 런타임 에러
+```
+
+읽기만 하면 안전한데 쓰기가 가능해서 뚫린다. TS가 편의를 위해 의도적으로 허용한 부분이다. 읽기 전용이 보장되어야 하면 `readonly T[]`를 쓴다.
+
+### 4. 이벤트 핸들러에서 자주 마주친다
+
+```ts
+type Handler = (e: React.MouseEvent) => void;
+
+const h: Handler = (e: React.MouseEvent<HTMLButtonElement>) => {}; // Error
+```
+
+구체적인 타겟 타입으로 좁히면 반공변성에 걸린다. 핸들러 시그니처를 정의할 때 파라미터를 얼마나 넓게 잡을지가 이 규칙 때문에 결정된다.

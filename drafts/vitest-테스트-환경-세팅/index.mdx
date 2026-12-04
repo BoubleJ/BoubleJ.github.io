@@ -1,0 +1,116 @@
+---
+date: "2026-07-09"
+title: "Vitest 테스트 환경 세팅 및 테스트 작성 가이드"
+categories: ["Vitest", "Vue", "Testing"]
+summary: "Vue 2.7 프로젝트에 Vitest 테스트 환경을 만들고 테스트를 작성하며 배운 내용을 정리했습니다."
+thumbnail: "./thumbnail.png"
+---
+
+CMS 프론트엔드에 vitest 테스트 환경을 구축하고 퀵링크 리스트 페이지 테스트를 작성하며 새로 배운 개념 정리.
+
+## 1. 테스트 스택
+
+| 패키지 | 역할 | 비고 |
+| --- | --- | --- |
+| vitest 4 | 테스트 러너 | Vite 기반이라 기존 빌드 설정 재사용 가능 |
+| happy-dom | DOM 환경 | jsdom 대비 경량 |
+| @vue/test-utils **v1** | Vue 컴포넌트 마운트·조작 | **v1만 Vue 2 지원** (v2는 Vue 3 전용 — 앱 생성 방식·가상 DOM·인스턴스 구조가 달라 런타임 비호환) |
+
+## 2. 환경 구성
+
+### vitest.config.ts — 기존 vite.config 재사용
+
+vitest는 `vitest.config.ts`가 있으면 `vite.config.ts`를 **무시**하고 둘을 자동으로 합쳐주지 않는다. 설정이 두 파일로 갈라지지 않도록 `mergeConfig`(두 설정 객체를 깊은 병합하는 vite 유틸)로 기존 설정을 통째로 가져온다. plugin-vue2(SFC 컴파일), `@/` alias, `process.env.NODE_ENV` define이 전부 상속되므로 vite.config 변경이 테스트에 자동 반영된다.
+
+```ts
+import { defineConfig, mergeConfig } from 'vitest/config';
+import viteConfig from './vite.config';
+
+export default defineConfig((env) =>
+  mergeConfig(viteConfig(env), {
+    test: {
+      globals: true,
+      environment: 'happy-dom',
+      include: ['src/**/*.test.ts'],
+      setupFiles: ['./.vitest/setup.ts'],
+    },
+  }),
+);
+```
+
+### globals — describe/it/expect import 생략
+
+`globals: true`는 런타임(vitest가 전역에 함수 주입)과 타입(tsconfig `"types": ["vitest/globals"]`) **두 층을 모두** 설정해야 동작한다. 한쪽만 켜면 "실행은 되는데 typecheck 실패" 또는 그 반대가 된다.
+
+주의: tsconfig에 `types` 필드를 명시하면 `@types/*` 자동 전역 포함이 꺼진다. 이 프로젝트는 src가 node 전역(`process` 등)을 직접 쓰지 않아 문제없음을 확인하고 도입했다. `import`로 참조하는 `@types/qs` 같은 패키지는 이 설정과 무관하게 동작한다.
+
+### .vitest/setup.ts — 경고 에러화 + 자동 정리
+
+```ts
+Vue.config.warnHandler = (msg, _vm, trace) => {
+  throw new Error(`[Vue warn] ${msg}${trace}`);
+};
+
+enableAutoDestroy(afterEach);
+```
+
+- **경고 에러화**: Vue 경고(prop 타입 불일치, 미등록 컴포넌트 등)는 기본적으로 콘솔 출력일 뿐 테스트를 실패시키지 않는다(테스트 러너는 assertion 실패와 예외만 실패로 판정). `warnHandler`로 경고를 예외로 승격해 잠재 버그가 조용히 묻히는 것을 막는다.
+- **자동 destroy**: mount된 컴포넌트는 테스트가 끝나도 저절로 파기되지 않아 리스너·watcher가 누적된다(예: Dropdown의 document 클릭 리스너). `enableAutoDestroy(afterEach)`가 테스트마다 wrapper를 자동 파기해 테스트 간 오염을 차단한다.
+
+## 3. Vue 2.7 × test-utils v1 타입 부정합 — mount 헬퍼
+
+### 문제
+
+test-utils v1의 `mount` 시그니처는 Vue 2.6 시절에 동결되어 `Vue.extend()` 클래스나 순수 옵션 객체만 인정한다. 반면 Vue 2.7의 `defineComponent`는 Vue 3에서 이식해온 `DefineComponent` 타입("생성자인 척"해서 `this`·템플릿 추론을 구동하는 선언)을 반환하므로, `mount(defineComponent 컴포넌트)`가 typecheck에서 TS2769로 거부된다.
+
+핵심은 **순수 타입 문제**라는 것 — 런타임의 `defineComponent`는 옵션 객체를 그대로 반환하는 항등 함수라, mount가 받는 실물은 v1이 기대하는 바로 그 옵션 객체다. v1은 유지보수 종료(Vue 2 EOL)라 타입 갱신은 오지 않는다.
+
+### 해결
+
+캐스트를 헬퍼 한 파일에 격리하고, 밖으로는 타입이 온전한 mount를 제공한다:
+
+1. **기억**: 제네릭 `<C>`로 컴포넌트 타입 보관
+2. **우회**: `as never`(모든 타입에 대입 가능한 빈 타입, 단일 캐스트)로 낡은 시그니처 검문만 통과 — `as unknown as` 이중 캐스트는 프로젝트 금지 패턴이라 사용하지 않음
+3. **복원**: 반환 wrapper의 `vm`에 `C`에서 추출한 인스턴스 타입(data·methods·computed)을 다시 입힘
+
+```ts
+import { mount } from '@/_common/test/mount'; // '@vue/test-utils' 대신 — 사용법 동일
+
+const wrapper = mount(QuickLinkSearchForm, { propsData: {...} });
+wrapper.vm.form.title        // SearchParam 으로 추론
+wrapper.vm.handleClikSearch  // 오타 → typecheck 가 즉시 검출
+```
+
+`mount(Comp as any)` 방식과 달리 vm 타입이 살아 있어 메서드 개명·오타를 typecheck가 잡는다. Vue 3 + test-utils v2 전환 시 이 파일을 삭제하고 import 경로만 라이브러리로 되돌리면 된다.
+
+## 4. 테스트 작성 패턴
+
+### 컨테이너 테스트는 핸들러 직접 호출 대신 자식 emit
+
+```ts
+// ❌ 핸들러 로직만 검증 — 템플릿의 v-on 연결이 끊겨도 통과
+wrapper.vm.goEdit(11);
+
+// ⭕ 자식 스텁에서 emit → 템플릿 바인딩(v-on:click-row="goEdit")까지 함께 검증
+wrapper.findComponent(QuickLinkListTable).vm.$emit('click-row', 11);
+expect(push).toHaveBeenCalledWith({ ... });
+```
+
+shallowMount의 자동 스텁도 부모가 건 이벤트 리스너는 유지하므로 스텁의 `$emit`이 부모 핸들러로 정상 전파된다. 자식 내부 동작(행 클릭 → emit)은 자식 컴포넌트의 자체 테스트가 검증하고, 컨테이너 테스트는 "emit에 컨테이너가 올바르게 반응하는가"를 맡아 사슬을 나눠 덮는다. async 핸들러(엑셀 다운로드 등)는 emit 후 `vi.waitFor`로 결과를 대기한다.
+
+### router-link(custom + v-slot)는 자체 스텁으로 대체
+
+- 테스트에는 Vue Router가 설치되지 않아 `router-link`가 미등록 컴포넌트 경고를 낸다(warnHandler 도입 후에는 테스트 실패). 진짜 라우터를 붙이면 전체 라우트 정의가 딸려와 과하다.
+- test-utils 내장 `RouterLinkStub`은 `custom` 모드(router-link가 DOM을 그리지 않고 슬롯에 `{ href, navigate }`를 건네주는 방식)의 스코프드 슬롯을 호출하지 않아 슬롯 내용이 통째로 렌더되지 않는다.
+- 그래서 스코프드 슬롯을 `{ href, navigate }`로 직접 호출하는 스텁을 만들어 custom 모드 계약만 최소로 흉내 낸다 → 슬롯 안 실제 마크업과 `v-if` 분기(권한별 버튼 노출 등)를 검증할 수 있다.
+
+### 라우트 가드는 마운트 없이 검증
+
+`beforeRouteLeave`처럼 `this`를 쓰지 않는 가드는 페이지를 마운트할 필요 없이 컴포넌트 정의에서 직접 꺼내 호출한다. `defineComponent`가 런타임 항등 함수라 export된 값이 곧 옵션 객체이기 때문에 가능하다. 타입은 교차 타입으로의 단일 다운캐스트로 좁힌다(`as unknown as` 불필요):
+
+```ts
+const { beforeRouteLeave } = QuickLinkList as typeof QuickLinkList & {
+  beforeRouteLeave: (to: ..., from: ..., next: () => void) => void;
+};
+```
+

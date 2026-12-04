@@ -1,0 +1,248 @@
+---
+date: "2026-04-28"
+title: "React cache API 디버깅 정리"
+categories: ["React", "Next.js", "Debugging"]
+summary: "middleware.ts 가 cache 를 쓰는 모듈을 import 해서 Edge 번들에서 화면이 뜨지 않던 문제를 추적한 과정을 정리했습니다."
+thumbnail: "./thumbnail.png"
+---
+
+> 일자: 2026-04-28
+> 프로젝트: mrblue-mobile-next (Next.js 14.2.35 + React 18.3.1)
+> 브랜치: feature/MB-11005-mypage
+
+---
+
+## 1. 발단: 화면이 안 뜨고 콘솔에 에러
+
+```
+⚠ Fast Refresh had to perform a full reload due to a runtime error.
+metricPromise Promise { <pending> }
+⨯ src/common/apis/users/server.ts (64:8) @ <unknown>
+⨯ (0 , react__WEBPACK_IMPORTED_MODULE_0__.cache) is not a function
+GET / 404 in 1ms
+```
+
+문제의 코드:
+
+```ts
+// src/common/apis/users/server.ts
+import { cache } from 'react'
+import ApiServer from '@/src/common/apis/apiInstance/server'
+
+export const getUsersMetricApiServer = cache(async (): Promise<UserMetric> => {
+  try {
+    const { data } = await ApiServer.get<{}, UserMetric>('/home/api/v1/users/metric')
+    return data
+  } catch {
+    return { up_channeltype: 'MOWEB', up_membertype: '비회원', up_loginyn: 'N' }
+  }
+})
+```
+
+---
+
+## 2. 두 개의 의문
+
+### 의문 A — `metricPromise Promise { <pending> }` 가 왜 찍히지?
+### 의문 B — `react.cache is not a function` 은 왜?
+
+---
+
+## 3. 의문 A: pending Promise는 에러가 아니라 **정상**
+
+```tsx
+// src/common/providers/UserMetricProvider.tsx (Server Component)
+export default function UserMetricProvider({ children }: PropsWithChildren) {
+  const metricPromise = getUsersMetricApiServer() // async 함수 호출
+  console.log('metricPromise', metricPromise)     // Promise 객체를 동기 로깅
+  return <UserMetricProviderClient promise={metricPromise}>{children}</UserMetricProviderClient>
+}
+```
+
+- `async` 함수는 호출되는 즉시 **Promise를 반환**한다. 내부의 `await`는 별도 microtask로 진행됨.
+- `console.log`는 그 직후 동기 실행되므로 그 시점의 Promise는 **무조건 pending**.
+- Promise resolve를 보려면 `metricPromise.then(console.log)` 처럼 비동기로 찍어야 한다.
+
+### 그런데 왜 일부러 await 안 하고 그대로 prop으로 넘기는가?
+
+이건 **React Server Components + `use()` 훅 + Suspense 스트리밍** 패턴이다.
+
+```tsx
+// 클라이언트 측에서 unwrap
+'use client'
+export function useUserMetric() {
+  const promise = useContext(UserMetricContext)
+  const metric = use(promise) // ← Suspense와 함께 promise를 풀어줌
+  return metric
+}
+```
+
+**서버에서 await 안 하는 4가지 이유:**
+
+1. **Streaming SSR**
+   - 서버에서 await 하면 그 API가 끝날 때까지 HTML 송출이 막힘.
+   - Promise를 그대로 넘기면 RSC 직렬화 프로토콜이 pending 상태로 송출 → 나머지 UI 먼저 도달 → resolve 시점에 chunk로 흘려보냄.
+   - FCP/LCP 개선.
+
+2. **병렬 데이터 페칭**
+   - 여러 비동기를 각각 await 하면 waterfall(직렬).
+   - 동시에 시작시키면 Promise들이 병렬로 진행됨.
+
+3. **렌더 차단 회피**
+   - GA4 metric 같은 비핵심 데이터가 본문 렌더를 막으면 안 됨.
+   - 필요한 곳에서만 `use()`로 풀고 그 부분만 Suspense로 격리.
+
+4. **Context로 자연스럽게 공유**
+   - Promise를 Context에 담으면 트리 깊숙한 클라이언트 컴포넌트들이 각자 `use()`로 꺼내 쓸 수 있음 (prop drilling 회피).
+
+---
+
+## 4. 의문 B: `cache is not a function` 의 메커니즘
+
+### 4-1. React의 export 조건
+
+```jsonc
+// node_modules/react/package.json (18.3.1)
+"exports": {
+  ".": {
+    "react-server": "./react.shared-subset.js",  // ← cache 있음
+    "default":      "./index.js"                  // ← cache 없음
+  }
+}
+```
+
+`import { cache } from 'react'` 자체는 어디서 쓰든 코드가 동일하지만, **webpack이 이 파일을 어느 번들에 넣느냐**에 따라 React가 RSC 빌드냐 일반 빌드냐가 달라진다.
+
+### 4-2. `react-server` 조건이 켜지는 곳
+
+- Next.js의 RSC 번들 (Server Component 트리)
+- 그 외(Client 번들 / Edge runtime / Middleware / 일부 Route Handler)는 일반 React → `cache` 없음
+
+### 4-3. Node에서 직접 확인
+
+```bash
+$ node -e "console.log(typeof require('react').cache)"
+undefined
+```
+
+일반 Node 컨텍스트에선 `cache`가 존재하지 않는다.
+
+---
+
+## 5. 헷갈렸던 포인트
+
+### 5-1. `'use server'` 와 `import 'server-only'` 는 완전히 다름
+
+| 디렉티브/import | 의미 | 런타임 |
+|---|---|---|
+| `'use server'` (파일 최상단) | 모든 export를 **Server Action**으로 변환 | RPC 엔드포인트로 노출, 직렬화 강제 |
+| `import 'server-only'` | "이 파일은 클라이언트 번들 진입 금지" 빌드 가드 | 동작 변화 없음 |
+
+- 처음에 누군가 `'use server'`를 잘못 추가했지만 이건 의미가 다름.
+- `cache` 보호 목적이라면 `import 'server-only'` 가 맞다.
+
+### 5-2. `server-only` 패키지는 Next.js **기본 포함이 아님**
+
+- 별도 npm 패키지. `pnpm add server-only` 로 설치 필요.
+- Next 14에 transitive로 깔려 있긴 해서 런타임 import는 우연히 동작할 수 있지만, **TypeScript는 타입 선언을 못 찾음** → "Cannot find module..." 에러.
+- 1KB 미만의 가드 모듈.
+
+### 5-3. `getSession.ts`는 잘 되는데 왜 `users/server.ts`는 깨지나?
+
+| | `getSession.ts` | `users/server.ts` |
+|---|---|---|
+| `next/headers` import | 직접 import | 간접 (ApiServer → axiosServer) |
+| RSC 번들 보장 | 강함 | 약함 |
+| 호출처 수 | 10+ 서버 컴포넌트가 동시 호출 | `UserMetricProvider` **1군데만** |
+| `cache`의 dedup 효용 | 큼 (필수에 가까움) | 거의 없음 |
+
+`next/headers` 직접 import는 **"이 파일은 RSC 전용"** 마커 역할. 그래서 `getSession.ts`는 항상 RSC 번들로 들어가고 `cache`가 정상 작동.
+
+---
+
+## 6. 진짜 원인: Middleware (Edge Runtime)
+
+`server-only` 추가 후에도 동일 에러가 재현됐다. 더 파보니:
+
+```ts
+// middleware.ts (프로젝트 루트)
+import { getUsersVerifyPasswordApiServer } from '@/src/common/apis/users/server'
+```
+
+### 무엇이 문제인가
+
+```
+middleware.ts (Edge Runtime 번들)
+  └─ import users/server.ts 의 getUsersVerifyPasswordApiServer
+      └─ 파일 전체가 평가됨
+          └─ 모듈 최상위의 cache(...) 표현식 실행
+              └─ Edge runtime엔 react.cache 없음 → 💥
+```
+
+### 핵심 포인트
+
+1. **Next.js 미들웨어는 기본적으로 Edge Runtime에서 실행됨** (V8 isolate, 별도 webpack 번들).
+2. **Edge 번들은 webpack의 `react-server` 조건을 켜지 않는다.** 일반 React가 들어오므로 `cache` 없음.
+3. **`cache(async () => ...)`는 모듈 최상위 표현식**이라 import 시점에 즉시 실행됨. 미들웨어가 다른 함수 하나만 import해도 파일 전체가 평가되며 폭발.
+4. **`server-only` 패키지는 client 번들만 막고 edge는 못 막음.** `server-only` 의 exports condition상 edge는 server로 간주됨.
+
+### 왜 가끔만 터졌는가
+
+처음 한 번은 RSC 번들에서 평가되어 promise가 정상 생성 → `metricPromise` 로깅. HMR/Fast Refresh가 미들웨어 번들을 재평가하는 시점에 cache 호출 실패로 에러 → 이게 반복되면서 `client-development-fallback` 캐시 경고도 같이 나타남.
+
+---
+
+## 7. 최종 해결
+
+`getUsersMetricApiServer`는 `UserMetricProvider`에서 **딱 1번만 호출**되므로 `cache`로 dedup 할 게 없다 → `cache` 래퍼 자체를 제거.
+
+### 변경 전
+```ts
+import 'server-only'
+import { cache } from 'react'
+import ApiServer from '@/src/common/apis/apiInstance/server'
+
+export const getUsersMetricApiServer = cache(async (): Promise<UserMetric> => {
+  // ...
+})
+```
+
+### 변경 후
+```ts
+import ApiServer from '@/src/common/apis/apiInstance/server'
+
+export async function getUsersMetricApiServer(): Promise<UserMetric> {
+  try {
+    const { data } = await ApiServer.get<{}, UserMetric>('/home/api/v1/users/metric')
+    return data
+  } catch {
+    return { up_channeltype: 'MOWEB', up_membertype: '비회원', up_loginyn: 'N' }
+  }
+}
+```
+
+추가로:
+- `pnpm remove server-only` (불필요)
+- `import { cache } from 'react'` 라인 제거
+
+---
+
+## 8. 교훈 (Lessons Learned)
+
+1. **`cache`는 RSC 번들 전용**이다. 클라이언트/Edge/Middleware 번들에선 `undefined`.
+2. **`server-only`는 client 번들만 막는다**. Edge runtime에는 효과 없음.
+3. **모듈 최상위에서 외부 함수를 즉시 호출하는 코드는 위험**하다. 파일이 어떤 번들에 들어갈지 보장이 약하면 import 시점 폭발 가능.
+4. **`cache`의 효용은 "여러 server component가 같은 함수를 부를 때"** 생긴다. 호출처가 1군데면 의미가 없으므로 사용을 자제.
+5. **Edge runtime에서 호출되는 모듈에는 RSC 전용 API를 쓰지 말 것.** middleware.ts가 import하는 모듈 트리는 항상 의식해야 한다.
+6. **`'use server'`와 `'server-only'`는 완전히 다르다.** 전자는 Server Action 변환, 후자는 빌드 가드.
+7. **Pending Promise 자체는 정상이다.** RSC + `use()` 패턴은 의도적으로 await을 클라이언트로 미룬다.
+
+---
+
+## 9. 참고 파일/줄
+
+- `src/common/apis/users/server.ts` — 문제의 파일 (수정 완료)
+- `src/common/apis/getSession.ts:7` — `cache`의 적절한 사용 예시
+- `src/common/providers/UserMetricProvider.tsx` — RSC + use() 패턴
+- `src/common/providers/UserMetricProviderClient.tsx` — `use(promise)` 사용처
+- `middleware.ts:2` — 진짜 원인이었던 import

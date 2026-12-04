@@ -1,0 +1,152 @@
+---
+date: "2026-07-06"
+title: "pnpm 설치 스크립트 차단과 vue-demi 사례"
+categories: ["pnpm", "Package-Manager", "Security"]
+summary: "pnpm 이 설치 스크립트를 기본으로 막는 이유와 그 때문에 vue-demi 가 Vue 2.7 앱을 런타임에서 깨뜨린 사례를 정리했습니다."
+thumbnail: "./thumbnail.png"
+---
+
+> npm 패키지 설치 시 자동 실행되는 스크립트의 원리, 공급망 공격 위험, pnpm의 기본 차단 정책,
+> 그리고 cms-web 프로젝트에서 실제로 겪은 vue-demi 사례 정리. (2026-07, MB-11775 작업 중 발생)
+
+## 1. "패키지 설치"의 실체
+
+`pnpm install`(또는 npm/yarn install)의 기본 동작은 **압축된 파일 뭉치를 내려받아
+`node_modules`에 풀어놓는 것**이다. 이 단계는 순수 파일 복사이며 코드는 한 줄도 실행되지 않는다.
+lodash, papaparse 같은 순수 JS 패키지는 이게 전부다. 코드는 나중에 앱이 `import`할 때 비로소 실행된다.
+
+```
+pnpm install
+ ├─ 1단계: 내려받기 + node_modules에 풀기   ← 모든 패키지. 순수 파일 복사 (안전)
+ └─ 2단계: 생명주기 스크립트 실행            ← 스크립트를 선언한 패키지만. 임의 코드 실행
+                                             ← pnpm이 기본 차단하는 단계
+```
+
+## 2. 생명주기(lifecycle) 스크립트란
+
+모든 패키지는 자기 `package.json`의 `scripts`에 명령을 선언할 수 있는데, 두 부류로 나뉜다.
+
+| 부류 | 예 | 실행 시점 |
+|---|---|---|
+| 일반 스크립트 | `dev`, `build`, `test` | 개발자가 `pnpm dev` 처럼 **직접 입력해야만** 실행 |
+| 생명주기 스크립트 | `preinstall`, `install`, `postinstall` | 패키지 매니저가 **설치 과정에서 자동 실행** |
+
+"패키지가 (설치) 스크립트를 가지고 있다" = 그 패키지의 package.json에
+`preinstall`/`install`/`postinstall` 예약 이름의 명령이 선언돼 있다는 뜻.
+이런 패키지는 설치가 "파일 복사"로 끝나지 않고 "+ 내 머신에서 코드 실행"까지 이어진다.
+`postinstall`(압축 해제 직후 실행)이 가장 흔해서 대표격으로 불린다.
+
+### 정당한 용도: 네이티브 바이너리 셋업
+
+npm 패키지 대부분은 JS라 어디서든 돌지만, 일부는 성능 때문에 Go·Rust·C++로 만든
+**네이티브 바이너리(기계어 실행 파일)**를 쓴다(esbuild, lefthook, sharp 등).
+기계어 실행 파일은 OS·CPU 조합(macOS arm64, Windows x64, …)마다 다른 걸 써야 하므로,
+설치 스크립트로 ① 내 환경을 감지해 맞는 실행 파일을 내려받거나 ② 없으면 소스를 현장 컴파일한다.
+pnpm 허용 설정의 키 이름이 `allowBuilds`(빌드 허용)인 이유다.
+
+그 외 정당한 용도: 환경 감지 후 자기 구성 전환(vue-demi), git 훅 설치(lefthook) 등.
+
+## 3. 공급망 공격(supply chain attack)
+
+공격자가 대상을 직접 노리는 대신 **대상이 신뢰하고 내려받는 부품(패키지)을 오염**시키는 공격.
+설치 스크립트 자동 실행이 대표 침투 경로다 — 개발자는 평소처럼 install만 했는데
+코드를 열어보기도 전에 악성코드가 실행된다.
+
+실제 사례:
+
+- **event-stream (2018)**: 인기 패키지의 관리 권한을 넘겨받은 공격자가 암호화폐 지갑 탈취 코드를 주입.
+  의존하던 수많은 프로젝트가 install만으로 감염.
+- **ua-parser-js (2021)**: 메인테이너 계정 탈취 → 설치 스크립트로 채굴기·비밀번호 탈취 코드 실행.
+- 2024–25년에도 npm 생태계에 자기복제형 악성 패키지 사건이 반복됨.
+
+## 4. pnpm의 기본 차단 정책
+
+pnpm 최신 버전(10+)은 **모든 패키지의 설치 스크립트를 기본적으로 실행하지 않는다.**
+개발자가 이름을 지목해 허용한 패키지만 실행된다(선별 허용제).
+차단된 패키지가 있으면 설치 시 이런 안내가 뜬다:
+
+```
+[ERR_PNPM_IGNORED_BUILDS] Ignored build scripts: vue-demi@0.13.11
+Run "pnpm approve-builds" to pick which dependencies should be allowed to run scripts.
+```
+
+허용 목록 위치 주의 — **pnpm 11부터는 package.json의 `pnpm` 필드를 읽지 않는다.**
+`pnpm-workspace.yaml`에 둬야 한다:
+
+```yaml
+# pnpm-workspace.yaml
+allowBuilds:
+  esbuild: true                        # 네이티브 바이너리 셋업
+  '@parcel/watcher': true
+  '@fortawesome/fontawesome-free': true
+  lefthook: true                       # git 훅 설치
+  vue-demi: true                       # Vue 버전 감지 후 모드 전환 (아래 사례)
+
+peerDependencyRules:                   # (참고) peer 경고 무시도 여기
+  ignoreMissing:
+    - '@vue/composition-api'
+```
+
+설정 후 이미 설치된 패키지에 스크립트를 소급 실행하려면 `pnpm rebuild <패키지>`.
+
+## 5. 실제 사례: vue-demi (cms-web, MB-11775)
+
+### 배경
+
+- Vue 2.7 프로젝트에 Vuelidate 2(`@vuelidate/core`) 도입. Vuelidate 2는 Vue 2/3 겸용이며,
+  버전 차이를 **vue-demi**(Vue 2·3 API 차이를 흡수하는 어댑터)로 흡수한다.
+- vue-demi 패키지엔 빌드가 세 벌 들어 있다: `lib/v2`, `lib/v2.7`, `lib/v3`.
+  **postinstall이 설치된 Vue 버전을 감지해 맞는 빌드로 진입 파일을 교체**하는 구조.
+
+### 증상
+
+pnpm이 postinstall을 차단 → 버전 감지가 안 돼 **기본값인 Vue 3 모드로 남음**.
+확인 방법:
+
+```bash
+head -3 node_modules/.pnpm/vue-demi@*/node_modules/vue-demi/lib/index.mjs
+# var isVue2 = false   ← Vue 3 모드로 잘못 설치된 상태
+```
+
+이 상태로 Vue 2.7 앱을 띄우면 vue-demi 경유 라이브러리(Vuelidate 2 등)가 존재하지 않는
+Vue 3 API를 호출하다 **런타임에서 깨진다.** typecheck·빌드에서는 안 잡히는 종류라 특히 고약하다.
+
+### 해결
+
+```bash
+# 1. pnpm-workspace.yaml 의 allowBuilds 에 vue-demi: true 추가
+# 2. 스크립트 소급 실행
+pnpm rebuild vue-demi
+# 3. 검증 — isVue2 = true (v2.7 엔트리) 확인
+head -3 node_modules/.pnpm/vue-demi@*/node_modules/vue-demi/lib/index.mjs
+```
+
+설정이 저장소에 커밋돼 있으므로 이후 다른 개발자는 `pnpm install`만으로 자동 처리된다.
+
+## 6. 허용해도 보안상 괜찮은가 — 판단 프레임
+
+vue-demi 허용 전 실제로 수행한 평가. 다른 패키지를 허용할 때도 같은 순서로 점검하면 된다.
+
+1. **스크립트 코드 직접 감사**: `node_modules/.pnpm/<패키지>/.../scripts/` 를 열어 읽는다.
+   vue-demi의 postinstall은 수십 줄 — Vue 버전 확인 후 자기 폴더 안에서 파일 복사가 전부.
+   네트워크 접속 없음, 자기 폴더 밖 접근 없음, 환경변수·자격증명 접근 없음.
+2. **lockfile 고정 확인**: pnpm-lock.yaml이 정확한 버전 + 내용 해시(integrity)로 고정하므로,
+   허용한 것은 "지금 감사한 그 코드"다. 코드가 바뀌는 유일한 경로는 의존성 업데이트이고
+   그때 lockfile diff에 드러난다.
+3. **신뢰 프로필**: 관리 주체(vue-demi는 Vue 코어팀 멤버), 사용 규모(pinia·VueUse·Vuelidate의
+   공통 기반, 주간 수천만 다운로드) — 생태계 감시가 가장 많은 부류인지.
+4. **잔여 위험 인지**: 미래 버전이 오염되면 업데이트 시 새 스크립트가 자동 실행된다.
+   → 의존성 업데이트 때 lockfile 변경을 의식적으로 리뷰하는 것이 대응.
+5. **관점 정리**: 설치 스크립트를 차단해도 그 패키지 본체 코드는 어차피 앱이 import해서 실행한다.
+   이미 "믿고 실행하기로 한" 패키지의 설치 스크립트 허용이 더하는 위험은 미미하다.
+   기본 차단의 진짜 가치는 **의도치 않게 딸려온 수백 개 간접 의존성**의 설치 시점 코드 실행을
+   막는 데 있다 — 허용은 최소한(이 프로젝트는 5개)으로 유지한다.
+
+## 7. 체크리스트 (요약)
+
+- [ ] 설치 시 `Ignored build scripts` 경고가 뜨면: 그 패키지가 스크립트 실행이 **필요한** 패키지인지 확인
+  (네이티브 바이너리·환경 감지형이면 필요. 안 돌리면 vue-demi처럼 조용히 잘못 설치될 수 있음)
+- [ ] 허용 전 스크립트 코드 직접 감사 (네트워크/외부 경로/자격증명 접근 여부)
+- [ ] `pnpm-workspace.yaml` `allowBuilds`에 추가 (pnpm 11+: package.json `pnpm` 필드는 무시됨)
+- [ ] `pnpm rebuild <패키지>`로 소급 실행 + 결과 검증
+- [ ] 의존성 업데이트 시 lockfile diff 리뷰 습관 유지

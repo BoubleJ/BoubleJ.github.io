@@ -1,0 +1,343 @@
+---
+date: "2026-08-18"
+title: "data-* 속성으로 클릭 로깅 관심사 분리하기"
+categories: ["React", "Logging", "Event-Delegation"]
+summary: "목록 아이템은 data-* 속성만 선언하고 바깥 컴포넌트가 클릭을 감지해 로그를 보내도록 책임을 나눈 설계를 정리했습니다."
+thumbnail: "./thumbnail.png"
+---
+
+## 목차
+
+- [문제 정의](#문제-정의)
+- [설계 개요](#설계-개요)
+- [구현](#구현)
+  - [1. 속성 계약](#1-속성-계약)
+  - [2. 감지 컴포넌트](#2-감지-컴포넌트)
+  - [3. 도메인 어댑터](#3-도메인-어댑터)
+  - [4. 아이템](#4-아이템)
+  - [5. 사용부](#5-사용부)
+- [배경 지식](#배경-지식)
+- [설계 판단 근거](#설계-판단-근거)
+- [얻는 것](#얻는-것)
+- [도입 전 확인할 것](#도입-전-확인할-것)
+
+---
+
+## 문제 정의
+
+목록형 UI에서 흔한 구조: 아이템을 그리는 컴포넌트가 클릭 로깅까지 떠안는다. 이때 아이템 컴포넌트는 세 가지 책임을 동시에 갖게 된다.
+
+1. 아이템을 그리는 일 (본래 책임)
+2. 클릭을 분석 이벤트로 어떻게 매핑할지 아는 일 (페이지 구분값 분기, 라벨 상수)
+3. 그 이벤트를 발사하는 일 (`onClick`)
+
+이로 인해 발생하는 문제:
+
+- 로깅에만 필요한 값(페이지 구분값 등)이 목록 컴포넌트를 거쳐 아이템까지 내려가는 **통과 프롭(prop drilling)** 이 됨
+- 로깅이 내부 링크/버튼 컴포넌트의 `onClick` 구현에 종속됨 — 조건 분기에서 `preventDefault()`가 끼거나 내부 구현이 바뀌면 로그가 조용히 끊김
+- 아이템 단위 테스트 시 분석 SDK 목킹이 필요함
+
+목표는 아이템이 **"나는 이런 요소다"만 선언**하고, 로깅은 바깥에서 관찰해 가져가는 구조.
+
+---
+
+## 설계 개요
+
+세 계층으로 나눈다. 이하 코드 예시는 상품 목록에 클릭 로깅을 붙이는 상황을 가정한다.
+
+```
+아이템 컴포넌트         DOM에 자기 정보를 남김 (수동적, 분석 도구 모름)
+      │  data-track-action="상품A"
+      ▼
+ClickTrackCapture      클릭 캡처 → closest()로 찾아 읽음 (도메인 모름)
+      │  { action: "상품A" }
+      ▼
+도메인 어댑터           분석 이벤트 매핑 규칙 적용 (도메인 전용)
+```
+
+핵심은 가운데 계층이 **양쪽 다 모른다**는 점이다. 도메인도 모르고 분석 도구도 모르므로 어느 화면에서든 그대로 재사용된다.
+
+---
+
+## 구현
+
+### 1. 속성 계약
+
+```ts
+// _common/utils/tracking/track-attributes.ts
+
+export const TRACK_SELECTOR = '[data-track-action]'
+
+export interface TrackPayload {
+  action: string
+}
+
+/** 추적 대상임을 선언한다. JSX에 스프레드해서 사용 */
+export function trackable({ action }: TrackPayload) {
+  return { 'data-track-action': action } as const
+}
+
+/** DOM에서 추적 정보를 읽는다 */
+export function readTrackPayload(element: HTMLElement): TrackPayload | null {
+  const { trackAction } = element.dataset
+  if (!trackAction) return null
+  return { action: trackAction }
+}
+```
+
+`data-track-action`은 표준이 아니라 **우리가 정하는 이름**이다. HTML의 `data-*` 문법을 빌려 쓰는 것이고, `dataset.trackAction`으로 읽힌다.
+
+문자열 리터럴이 코드 곳곳에 흩어지면 오타 하나에 로그가 조용히 사라지므로, `trackable` / `readTrackPayload` 한 쌍으로만 접근하도록 가둔다. **여기가 유일한 타입 방어선이다.**
+
+---
+
+### 2. 감지 컴포넌트
+
+도메인을 모르는 순수 감지 계층.
+
+```tsx
+'use client'
+
+import type { MouseEvent, PropsWithChildren } from 'react'
+import { readTrackPayload, TRACK_SELECTOR, type TrackPayload } from '@/_common/utils/tracking/track-attributes'
+
+interface ClickTrackCaptureProps {
+  onTrack: (payload: TrackPayload) => void
+}
+
+export default function ClickTrackCapture({ onTrack, children }: PropsWithChildren<ClickTrackCaptureProps>) {
+  const handleClickCapture = (event: MouseEvent<HTMLDivElement>) => {
+    const element = (event.target as HTMLElement).closest<HTMLElement>(TRACK_SELECTOR)
+    if (!element) return
+
+    const payload = readTrackPayload(element)
+    if (payload) onTrack(payload)
+  }
+
+  return (
+    <div className="contents" onClickCapture={handleClickCapture}>
+      {children}
+    </div>
+  )
+}
+```
+
+- `onClickCapture`는 루트에서 아래로 내려오는 **캡처 단계**라 자식이 `stopPropagation()`을 호출해도 이미 실행된 뒤다.
+- `className="contents"`는 `display: contents`로 이 `div`가 레이아웃 박스를 만들지 않게 해서 기존 flex/grid 스타일을 깨지 않는다.
+
+---
+
+### 3. 도메인 어댑터
+
+감지 컴포넌트가 넘겨준 payload를 실제 분석 이벤트로 번역하는 계층. 도메인 지식(어느 화면인지, 어떤 이벤트명으로 보낼지)은 전부 여기에만 있다.
+
+```tsx
+'use client'
+
+import type { PropsWithChildren } from 'react'
+import ClickTrackCapture from '@/_common/components/tracking/click-track-capture'
+import { useAnalytics } from '@/_common/hooks/use-analytics'
+import type { TrackPayload } from '@/_common/utils/tracking/track-attributes'
+
+interface ProductListTrackCaptureProps {
+  screenName: string
+}
+
+export default function ProductListTrackCapture({
+  screenName,
+  children,
+}: PropsWithChildren<ProductListTrackCaptureProps>) {
+  const sendEvent = useAnalytics()
+
+  const handleTrack = ({ action }: TrackPayload) => {
+    sendEvent('product_click', { screen: screenName, label: action })
+  }
+
+  return <ClickTrackCapture onTrack={handleTrack}>{children}</ClickTrackCapture>
+}
+```
+
+기존에 아이템 안에 있던 이벤트 발사 함수가 통째로 여기로 옮겨온다. **로직은 그대로고 위치만 바뀐다.** 화면별 분기, 라벨 상수 매핑 같은 규칙도 전부 이 어댑터 안에서 처리한다.
+
+---
+
+### 4. 아이템
+
+아이템은 `trackable()` 스프레드 한 줄만 남는다.
+
+```tsx
+import { trackable } from '@/_common/utils/tracking/track-attributes'
+import st from './product-card.module.scss'
+
+interface ProductCardProps {
+  imgUrl: string
+  title: string
+  link: string
+}
+
+export default function ProductCard({ imgUrl, title, link }: ProductCardProps) {
+  return (
+    <li className={st['product-card']} {...trackable({ action: title })}>
+      <a href={link}>
+        <img src={imgUrl} alt={`${title} 이미지`} />
+        <p>{title}</p>
+      </a>
+    </li>
+  )
+}
+```
+
+**사라진 것:** 로깅용 통과 프롭, 라벨 상수 import, 분석 훅, 이벤트 발사 함수, `onClick`
+
+목록 컴포넌트도 마찬가지로 로깅용 프롭을 받을 이유가 없어져, 순수하게 렌더링에 필요한 데이터만 받는다.
+
+---
+
+### 5. 사용부
+
+로깅 관심사는 사용부에서 래퍼 한 겹으로 표현된다.
+
+```tsx
+<ProductListTrackCapture screenName="home">
+  <ProductList items={items} />
+</ProductListTrackCapture>
+```
+
+---
+
+## 배경 지식
+
+### `data-*` 속성이란
+
+HTML 표준에서 `data-`로 시작하는 속성은 개발자가 마음대로 정의해서 쓸 수 있게 열어둔 공간이다. 브라우저는 아무 의미도 부여하지 않고 값을 보관만 한다.
+
+```html
+<li data-track-action="상품A" data-user-id="42">
+```
+
+읽을 때는 `dataset`으로 접근한다. `data-` 접두사를 떼고 kebab-case가 camelCase로 자동 변환된다.
+
+```ts
+element.dataset.trackAction  // "상품A"
+element.dataset.userId       // "42"
+```
+
+React에서는 `data-*`만 예외적으로 하이픈 그대로 JSX에 쓸 수 있다.
+
+### 표준인 부분과 아닌 부분
+
+| 항목 | 표준 여부 |
+|---|---|
+| `data-*` 속성 문법 | HTML5 표준 |
+| `HTMLElement.dataset` | DOM 표준 (`DOMStringMap`) |
+| kebab → camel 변환 규칙 | 표준 |
+| `trackAction`이라는 키 | **우리가 정한 것** |
+
+`data-log-name`으로 바꾸면 `dataset.logName`이 되고, `data-app-event`면 `dataset.appEvent`가 된다. 이름은 팀에서 정하기 나름이고, 접두사를 통일해두면 나중에 grep이 편하다.
+
+### `dataset`의 타입 한계
+
+```ts
+interface DOMStringMap {
+  [name: string]: string | undefined
+}
+```
+
+인덱스 시그니처라 **아무 이름이나 꺼낼 수 있고, 타입은 항상 `string | undefined`** 다. 오타를 내도 컴파일 에러가 나지 않는다.
+
+```ts
+const { trackActoin } = element.dataset  // 오타. 에러 없음. 값은 undefined
+```
+
+이것이 "DOM 경계에서 타입 안전성이 한 번 끊긴다"는 의미다. `readTrackPayload` 안에서 `if (!trackAction) return null` 체크를 하는 이유이기도 하다.
+
+**값은 항상 문자열이라는 점도 주의.**
+
+```html
+<li data-count="0" data-active="false">
+```
+```ts
+element.dataset.count   // "0"  (숫자 0 아님)
+element.dataset.active  // "false"  (Boolean("false")는 true)
+```
+
+숫자 ID 같은 걸 넣게 되면 파싱을 `readTrackPayload` 안에서 처리해두는 것이 좋다.
+
+---
+
+## 설계 판단 근거
+
+### 왜 `trackable`을 아이템에 붙이고 감지기 `div`에 붙이지 않는가
+
+두 곳의 역할이 반대다.
+
+| | 감지기 `div.contents` | 아이템 요소 |
+|---|---|---|
+| 붙는 것 | `onClickCapture` | `data-track-action` |
+| 개수 | 1개 | 아이템 수만큼 |
+| 역할 | 클릭을 받는다 (**감지기**) | 정체를 밝힌다 (**꼬리표**) |
+| 값 | — | 아이템마다 다름 |
+
+```
+<div class="contents">              ← 감지기 1개
+  <li data-track-action="상품A">     ← 꼬리표 (값: 상품A)
+  <li data-track-action="상품B">     ← 꼬리표 (값: 상품B)
+  <li data-track-action="상품C">     ← 꼬리표 (값: 상품C)
+</div>
+```
+
+`div`에 붙이면 `action`에 넣을 값 자체가 없다. div는 아이템 전체를 감싸고 있어 클릭된 게 어느 아이템인지 알 도리가 없다. 억지로 공통값을 넣어도 `closest()`가 뭘 눌러도 같은 div를 찾으므로 **무엇을 눌렀는지 구분이 사라진다.**
+
+### `closest()`의 역할
+
+`closest()`는 클릭된 지점에서 **위로 올라가며** 조건에 맞는 첫 요소를 찾는다. 실제로 클릭되는 건 `<p>상품A</p>`이나 `<img>` 같은 안쪽 요소지 `<li>`가 아니다.
+
+```
+클릭! → <p>상품A</p>                    data-track-action 없음 ↑
+      → <a>                             없음 ↑
+      → <li data-track-action="상품A">   찾았다. 여기서 멈춤
+```
+
+꼬리표가 `li`에 있어야 이 탐색이 의미를 갖는다.
+
+이 분리가 곧 관심사 분리다. div는 "무엇이 클릭됐는지" 모른 채 잡아서 위임하고, li는 "이 로그가 어디로 가는지" 모른 채 이름만 적어둔다. 둘을 이어주는 것이 `closest()`다.
+
+---
+
+## 얻는 것
+
+**로깅 누락의 구조적 방지**
+`onClick` 방식은 내부 링크/버튼 컴포넌트의 콜백 호출에 의존한다. 조건 분기에서 `preventDefault()`가 끼거나 내부 구현이 바뀌면 로그가 조용히 끊긴다. 캡처 단계는 자식이 무슨 짓을 하든 먼저 실행된다.
+
+**프롭 드릴링 제거**
+로깅에만 필요한 값이 목록을 통과할 이유가 없어진다.
+
+**로깅 온오프가 사용부 한 줄**
+래퍼를 벗기면 로깅이 통째로 빠지고, 아이템은 그대로 동작한다.
+
+**테스트 분리**
+아이템은 분석 SDK 목킹 없이 렌더 테스트가 가능하고, `ClickTrackCapture`는 임의의 `data-track-action` 요소로 단위 테스트할 수 있다.
+
+---
+
+## 도입 전 확인할 것
+
+### 꼬리표를 어느 요소에 붙일 것인가
+
+예시는 `<li>`에 붙였다. 이 경우 `li` 패딩 영역 클릭(링크 이동은 안 일어남)까지 로그가 나간다. 실제 인터랙션 요소(`<a>`, `<button>`)에 붙이면 로그와 실제 동작이 정확히 일치한다. 커스텀 링크 컴포넌트를 쓴다면 나머지 props를 실제 DOM 요소로 스프레드해주는지 확인이 필요하다.
+
+### 타입 안전성 단절
+
+payload에 담는 값의 형태가 바뀌어도 컴파일러가 잡지 못한다. `trackable()` 시그니처가 방어선이므로 여기를 좁게 유지하는 것이 중요하다.
+
+### 추적 가능성
+
+"이 분석 이벤트 어디서 나가지?"를 `onClick` grep으로 찾던 방식이 통하지 않는다. 팀 컨벤션 문서화가 필요하다.
+
+### 루트 하나로 통합하려는 유혹
+
+앱 루트에 감지기 하나만 두면 모든 도메인 매핑이 한 파일에 쌓인다. 화면·섹션 단위 어댑터가 적정 입도다.
+
+### 기존 동작 이관 시 암묵적 규칙 확인
+
+기존 `onClick` 로직을 어댑터로 옮길 때, 특정 값이 없으면 조용히 로그를 스킵하는 식의 암묵적 동작이 있다면 원래 의도인지 확인하고 옮긴다. 구조를 바꾸는 시점이 이런 규칙을 명시화할 기회다.

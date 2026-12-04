@@ -1,0 +1,401 @@
+---
+date: "2026-07-03"
+title: "JS 엔진과 Next.js와 React 학습 노트"
+categories: ["JavaScript", "Event-Loop", "React", "Next.js"]
+summary: "비동기 기초부터 이벤트 루프와 React 렌더링을 거쳐 Next.js App Router 동작까지 이어서 정리했습니다."
+thumbnail: "./thumbnail.png"
+---
+
+> 비동기 기초부터 이벤트 루프, 모듈 평가, React 렌더링, Next.js App Router 동작까지
+> 하나의 흐름으로 정리한 노트
+
+---
+
+## 목차
+
+1. [Next.js 라우팅과 캐싱](#1-nextjs-라우팅과-캐싱)
+2. [비동기 기초: await, 동기/비동기, 블로킹/논블로킹](#2-비동기-기초)
+3. [JS 엔진과 이벤트 루프](#3-js-엔진과-이벤트-루프)
+4. [모듈과 번들](#4-모듈과-번들)
+5. [React 렌더링과 라이프사이클](#5-react-렌더링과-라이프사이클)
+6. [종합 사례: pushState + useSearchParams + useEffect 타이밍](#6-종합-사례)
+
+---
+
+## 1. Next.js 라우팅과 캐싱
+
+### 1-1. `router.back()`과 캐시 초기화
+
+- 뒤로/앞으로 가기는 항상 클라이언트 **Router Cache**의 RSC 페이로드를 재사용하므로, `router.back()` 자체엔 캐시 무효화 옵션이 없음
+- 함정: `router.refresh()` 후 `router.back()`을 하는 옛 방식은 `back()`이 refresh 요청을 드롭해 동작하지 않음. 또한 `refresh()`는 현재 라우트만 갱신하고 이전 페이지 캐시는 못 비움
+
+**권장: Server Action + `revalidatePath`**
+
+```typescript
+// app/actions.ts
+'use server';
+import { revalidatePath } from 'next/cache';
+
+export async function revalidatePathAction(path: string) {
+  revalidatePath(path);
+}
+```
+
+```typescript
+// hooks/useRevalidateBack.ts
+'use client';
+import { useRouter } from 'next/navigation';
+import { revalidatePathAction } from '@/app/actions';
+
+export function useRevalidateBack() {
+  const router = useRouter();
+
+  return async (path: string) => {
+    await revalidatePathAction(path); // 이전 페이지 라우터 캐시 무효화
+    router.back();
+  };
+}
+```
+
+- Server Action 응답 헤더에 revalidation 정보가 실려와 Next 런타임이 클라이언트 라우터 캐시까지 비움
+- 일반 API route는 이 헤더 메커니즘이 없어서 라우터 캐시를 못 건드림
+- 전역적으로 조절하려면 `next.config.js`의 `experimental.staleTimes`(dynamic/static) 사용. 단, 핀포인트 제어엔 부적합
+
+### 1-2. `router.push` / `replace`가 "큐에 쌓인다"의 의미
+
+두 가지 개념이 헷갈리기 쉬움:
+
+**(A) Next.js 내부 액션 큐** ← "큐"라고 하면 보통 이쪽
+
+- push/replace/refresh는 즉시 동기 실행이 아니라 내부적으로 `useReducer` dispatch를 거쳐 **내부 액션 큐에 적재 후 순차 처리**됨
+- 새 라우터의 `push`는 **Promise를 반환하지 않음** → `await router.push()` 불가
+- 진행 상태는 transition으로 추적
+
+```typescript
+const [isPending, startTransition] = useTransition();
+startTransition(() => {
+  router.push(`/post/${id}`);
+});
+```
+
+- 빠르게 여러 번 호출하면 큐에서 차례로 처리되고, 트랜지션은 batch됨
+
+**(B) 브라우저 히스토리 스택** ← 이건 "큐"가 아니라 "스택"
+
+- `push`: 히스토리 스택에 새 항목 추가(뒤로가기 가능), 계속 쌓임
+- `replace`: 현재 항목 교체, 스택에 안 쌓임(뒤로가기로 못 돌아감)
+
+> replace는 히스토리 스택엔 안 쌓이지만, 내부 액션 큐에는 push와 동일하게 dispatch됨
+
+### 1-3. 서버 액션(Server Action)
+
+- 클라이언트에서 호출하지만 실제 실행은 **서버에서** 일어나는 비동기 함수, `'use server'`로 표시하는 타입 안전한 RPC
+- 호출 시 Next가 내부적으로 서버로 POST 요청 → 서버 실행 → 결과 반환. API route + fetch 작성을 함수 호출 하나로 압축
+- 주 용도는 mutation(DB 쓰기, 외부 API 호출), 그리고 `revalidatePath`/`revalidateTag`를 통한 캐시 무효화
+- `<form action={serverAction}>`에 직접 연결 가능(점진적 향상)
+
+**보안 주의**: 서버 액션은 컴파일되면 공개 HTTP 엔드포인트가 됨. 내부에서 반드시 인증/인가 확인과 입력 검증(Zod 등) 필요
+
+```typescript
+'use server';
+import { z } from 'zod';
+
+const schema = z.object({ title: z.string().min(1).max(100) });
+
+export async function createPost(input: unknown) {
+  const { title } = schema.parse(input); // 검증 실패 시 throw
+  const session = await getSession();
+  if (!session) throw new Error('Unauthorized');
+  // ...
+}
+```
+
+---
+
+## 2. 비동기 기초
+
+### 2-1. `await`은 동기 함수가 아니다
+
+- `await`은 **비동기 코드를 동기처럼 보이게** 작성하는 문법(syntactic sugar)
+- Promise가 끝날 때까지 **그 async 함수만** 멈췄다가 이어감. 스레드 전체를 막지 않음(non-blocking)
+
+```javascript
+async function load() {
+  console.log('1');
+  const data = await fetch('/api'); // 이 함수만 잠깐 양보
+  console.log('3');
+}
+console.log('0');
+load();
+console.log('2');
+// 출력: 0 → 1 → 2 → 3  (진짜 동기였다면 0 → 1 → 3 → 2)
+```
+
+- `await`는 `async` 함수(또는 모듈 최상위)에서만 사용, Promise를 풀어 값을 꺼내는 역할
+- `router.push`가 Promise를 반환하지 않으므로 `await`로 이동 완료를 기다릴 수 없음
+
+### 2-2. 동기/비동기 vs 블로킹/논블로킹
+
+서로 다른 축이라 조합됨(직교).
+
+| 축              | 기준              | 구분                                   |
+| -------------- | --------------- | ------------------------------------ |
+| **블로킹 / 논블로킹** | 제어권을 바로 돌려주느냐   | 블로킹: 끝날 때까지 멈춤 / 논블로킹: 즉시 반환         |
+| **동기 / 비동기**   | 결과(완료)를 누가 챙기느냐 | 동기: 호출한 쪽이 직접 확인 / 비동기: 콜백·이벤트로 통지받음 |
+
+라면 끓이기 비유:
+
+|  | 블로킹 | 논블로킹 |
+|---|---|---|
+| **동기** | 냄비 앞에서 끓을 때까지 쳐다봄 | 다른 일 하다가 계속 확인하러 옴(폴링) |
+| **비동기** | 알람 맞춰놓고도 그 앞에 멈춤(드묾) | 알람 맞춰놓고 다른 일, 울리면 처리 |
+
+- JS 예: `JSON.parse(거대문자열)`, `readFileSync` = 동기 + 블로킹 / `fetch` = 비동기 + 논블로킹
+- `await`는 비동기+논블로킹 동작은 유지한 채 코드를 동기처럼 읽히게만 함
+
+---
+
+## 3. JS 엔진과 이벤트 루프
+
+### 3-1. 구성요소
+
+- **콜 스택**: 함수 실행 프레임이 쌓이는 곳, 동기 코드 실행. JS 엔진(V8) 본체
+- **Web API / 호스트 환경**: `fetch`, `setTimeout`, DOM 이벤트 등. JS 엔진이 아니라 브라우저(또는 Node의 libuv)가 처리
+- **매크로태스크 큐**: `setTimeout`, 이벤트 핸들러, I/O 콜백
+- **마이크로태스크 큐**: Promise의 `.then/.catch/.finally`, `await` 이후 코드, `queueMicrotask` ← 프로미스가 쓰는 큐
+- **이벤트 루프**: 콜 스택이 비면 큐에서 작업을 꺼내 스택에 올리는 조율자
+
+> 스펙상 매크로태스크는 HTML의 "task"(호스트 제공), 마이크로태스크는 ECMAScript의 "Job Queue(PromiseJobs)"
+
+### 3-2. 우선순위
+
+1. 콜 스택의 동기 코드 전부 실행
+2. 스택이 비면 → **마이크로태스크 큐를 전부 비움**
+3. 매크로태스크 **하나만** 실행
+4. 다시 마이크로태스크 큐 전부 비움
+5. 반복
+
+**동기 코드 > 마이크로태스크(프로미스) > 매크로태스크(setTimeout)**
+
+### 3-3. 실행 순서 예제
+
+```javascript
+console.log('1');
+setTimeout(() => console.log('2'), 0);
+Promise.resolve().then(() => console.log('3')).then(() => console.log('4'));
+console.log('5');
+
+console.log('6');
+setTimeout(() => console.log('7'), 0);
+Promise.resolve().then(() => console.log('8')).then(() => console.log('9'));
+console.log('10');
+```
+
+**출력: `1 → 5 → 6 → 10 → 3 → 8 → 4 → 9 → 2 → 7`**
+
+- 동기 먼저: `1, 5, 6, 10`
+- 동기 단계 끝 시점 큐: 마이크로 `[3, 8]`, 매크로 `[2, 7]`
+- **핵심 함정**: 체이닝이라 `4`, `9`는 각 체인의 첫 `.then`(`3`, `8`)이 끝나야 큐에 추가됨 → `3, 4, 8, 9`가 아니라 **`3, 8, 4, 9`**
+- 마지막에 매크로태스크 `2, 7`
+
+### 3-4. Web API의 타이머와 I/O
+
+- **타이머**: `setTimeout`, `setInterval`, (Node)`setImmediate`
+- **I/O**: 외부와 데이터를 주고받느라 시간이 걸리는 작업(CPU 계산이 아니라 "기다리는" 작업)
+  - 브라우저: `fetch`/XHR, WebSocket 수신, IndexedDB, FileReader
+  - Node: 파일 읽기/쓰기, 네트워크 소켓, DB 쿼리, 자식 프로세스
+
+**I/O는 매크로태스크에서 실행되나?** → 대체로 그렇지만 한 겹 더 봐야 함
+
+- 브라우저 `fetch`: 응답 도착 시점은 매크로태스크 성격이지만, `.then` 콜백은 **프로미스라 마이크로태스크**로 실행 (둘을 분리해서 봐야 함)
+- Node: 단순 "매크로태스크"가 아니라 **phase**로 나뉨 — 타이머(timers), 대부분의 I/O(poll), `setImmediate`(check)
+
+**이벤트 핸들러 = `onclick`?** → 맞음
+
+- `onclick`, `addEventListener('click', ...)`, `scroll`, `input`, `keydown`, `message` 등의 콜백
+- 이벤트 발생 시 매크로태스크 큐에 등록
+- 함정: 한 번의 클릭 핸들러가 끝나면 그 안에서 생긴 **마이크로태스크가 전부 처리된 뒤**에야 다음 매크로태스크로 넘어감
+
+```javascript
+button.addEventListener('click', () => {
+  console.log('click');
+  Promise.resolve().then(() => console.log('micro'));
+  setTimeout(() => console.log('macro'), 0);
+});
+// 클릭 시: click → micro → macro
+```
+
+### 3-5. "큐가 하나" vs 싱글 스레드
+
+- **싱글 스레드** = 코드를 실행하는 **콜 스택이 하나**, 한 번에 한 작업만
+- 인과: 싱글 스레드(스택 1개) → 이벤트 루프 1개 → 순차 처리
+- 정확히는 큐가 하나가 아니라 **여러 큐가 있지만, 그것을 소비해 코드를 올리는 콜 스택(실행 주체)이 하나**
+  - 비유: 주문 줄(큐)은 여러 개여도 요리하는 주방장(콜 스택)이 한 명
+- 멀티 스레드가 아예 없는 건 아님
+  - Web API / libuv: `fetch`, 타이머, I/O는 내부의 별도 스레드가 백그라운드 처리(그래서 "비동기")
+  - Web Worker / Worker Threads: 진짜 별도 스레드에서 JS 실행. 단 **각 워커가 독립된 콜 스택·이벤트 루프·큐**를 가지며 postMessage로만 소통
+- 따라서 "JS 언어가 싱글 스레드"보다 **"하나의 실행 컨텍스트(realm)당 메인 스레드 1개 + 이벤트 루프 1개"**가 더 정확
+
+---
+
+## 4. 모듈과 번들
+
+### 4-1. 파일을 쪼개도 실행 순서가 같은 이유
+
+- 큐 메커니즘은 **모듈 단위가 아니라 실행 환경(realm) 전체에 하나**씩 존재 → 모든 모듈이 같은 큐 공유
+- ESM은 평가(evaluation) 단계에서 top-level 코드가 동기로 실행되고, import 그래프를 **깊이우선 후위순회(depth-first post-order)**로 처리
+- **top-level await가 없으면** 모듈 그래프 전체가 한 번에 동기 평가됨 → 모듈 사이에 마이크로태스크가 끼어들지 않음
+
+### 4-2. 결과가 달라지는 경우
+
+1. **import 순서가 바뀌면**: 실행 순서를 정하는 건 물리적 위치가 아니라 import 순서
+2. **top-level await(TLA)를 쓰면**: 해당 모듈 평가가 비동기로 바뀌어, await 지점에서 마이크로태스크가 드레인됨 → "동기 코드 먼저 싹 다" 전제가 깨짐
+3. **번들러(webpack/vite/rollup)**: 평가 순서를 그대로 보존하므로 보통 결과 동일
+
+> CommonJS의 `require`는 동기 호출이라 호출 지점에서 즉시 실행·캐싱. 역시 동기 먼저, 마이크로태스크 나중
+
+### 4-3. 번들링이 원인이 아니다 (핵심 정정)
+
+- 순서가 같은 진짜 이유는 "번들로 합쳐져서"가 아니라 **모든 모듈이 하나의 이벤트 루프/콜 스택/마이크로태스크 큐를 공유하기 때문**
+- 번들링을 안 해도(`<script type="module">` 개별 로드, Node의 개별 `.mjs` import) 결과는 같음
+- 번들러는 "가져오는 방식"을 바꿀 뿐 "처리 순서"를 바꾸지 않음
+- 비유: 손님(태스크)을 봉투 하나(번들)에 담든 여러 봉투에 나눠 담든, 은행 창구 한 줄(큐)의 처리 순서는 동일
+- 예외는 top-level await뿐
+
+---
+
+## 5. React 렌더링과 라이프사이클
+
+### 5-1. `useEffect` 콜백은 어디서 실행되나
+
+- 매크로/마이크로태스크 큐가 아니라 **React 자체 스케줄러**가 관리하는 한 층 위 개념
+- 두 가지 시점 구분:
+  - `useEffect`: **비동기**, 페인트(화면 그리기) **이후** 실행
+  - `useLayoutEffect`: **동기**, DOM 변경 후 ~ 페인트 **이전** 실행(브라우저 잠깐 블로킹)
+
+렌더 한 사이클 순서:
+
+```
+1. 컴포넌트 함수 실행(렌더) — 동기
+2. DOM 커밋 — 동기
+3. useLayoutEffect 실행 — 페인트 전
+4. 브라우저 페인트
+5. useEffect 실행 — 페인트 후
+```
+
+- `useEffect`는 화면이 다 그려진 뒤 실행되므로 무거운 작업을 둬도 첫 페인트를 막지 않음
+- "useEffect = 매크로태스크"라고 외우는 건 부정확. React가 자기 우선순위로 스케줄링하므로 브라우저 큐 용어로 1:1 매핑되지 않음
+- 정확히는 **"렌더 → 커밋 → 페인트 → useEffect"** 라이프사이클 순서로 기억
+
+### 5-2. effect의 자식 → 부모(bottom-up) 실행 순서
+
+- React 컴포넌트는 트리(중첩) 구조. 부모가 자식을 감쌈
+- 마운트 시 `useEffect` 콜백은 **안쪽(자식) → 바깥쪽(부모)** 순서로 실행
+
+```jsx
+function Parent() {
+  useEffect(() => console.log('부모 effect'));
+  return <Child />;
+}
+function Child() {
+  useEffect(() => console.log('자식 effect'));
+  return <div>hi</div>;
+}
+// 출력: 자식 effect → 부모 effect
+```
+
+- **이유**: 부모 effect 실행 시점엔 자식이 이미 완전히 마운트돼 있어야 부모가 자식(ref 등)을 안전하게 다룰 수 있음. "방(자식)을 다 짓고 → 집 전체(부모) 점검"
+- 주의: **렌더 함수 호출은 반대로 부모 → 자식**. "함수 호출 순서(위→아래)"와 "effect 실행 순서(자식→부모)"는 다름
+
+### 5-3. `useEffect`에서 `setState` → DOM이 갱신되는 이유
+
+**핵심: `setState`는 DOM을 직접 건드리지 않음. DOM 갱신은 리렌더링의 결과.**
+
+- `setState`는 "값을 바꿔라"가 아니라 **"상태가 바뀌었으니 다시 렌더해라"라고 React에 예약**하는 함수
+- 일반 변수 변경은 React가 모르지만, setState는 해당 컴포넌트를 리렌더 대상으로 표시
+
+DOM 갱신 파이프라인:
+
+```
+setState 호출
+  → 렌더(Render): 컴포넌트 함수 재호출, 새 가상 DOM 생성
+  → 재조정(Reconciliation): 이전 트리와 diff
+  → 커밋(Commit): 달라진 부분만 실제 DOM에 반영
+  → 페인트: 브라우저가 화면에 그림
+```
+
+- setState가 DOM API를 직접 부르는 게 아니라, 파이프라인 맨 끝에서 최소 변경만 적용됨
+
+```jsx
+function Demo() {
+  const [count, setCount] = useState(0);
+  console.log('렌더', count);
+  useEffect(() => { setCount(1); }, []);
+  return <div>{count}</div>;
+}
+// 렌더 0 → 페인트 → effect 실행 → 렌더 1 → DOM 0→1 갱신
+```
+
+- `useEffect`에서 setState하면 이미 그려진 뒤 두 번째 렌더가 시작 → 순간 **깜빡임(flicker)** 가능
+- 깜빡임을 없애려면 `useLayoutEffect`(페인트 전 동기 처리)
+- **무한 루프 함정**: 의존성 없이 effect에서 무조건 setState하면 렌더 → effect → setState → 렌더... 무한 반복. 조건을 걸거나 deps로 좁혀야 함
+
+---
+
+## 6. 종합 사례
+
+### `window.history.pushState` + `useSearchParams` + `useEffect` 타이밍
+
+**현상**: 버튼 `onClick`에서 `window.history.pushState`(쿼리스트링 변경)를 호출하면 `useSearchParams`가 갱신되는데, 같은 호출을 `useEffect` 콜백(마운트)에서 하면 갱신되지 않음.
+
+**동작 원리**
+
+- `window.history.pushState`는 원래 브라우저 네이티브 API로 Next와 무관
+- App Router가 pushState/replaceState를 **몽키패치**해서, 호출 시 라우터에 동기화 액션을 dispatch → `usePathname`/`useSearchParams`가 리렌더되며 최신 값 반환
+- 중요한 점: 이 패치는 항상 적용돼 있는 게 아니라 **AppRouter 컴포넌트 내부의 effect 안에서 적용**됨
+
+**왜 onClick은 되고 useEffect(마운트)는 안 되나**
+
+- AppRouter는 내 컴포넌트의 **조상(ancestor)**, 내 컴포넌트는 **자손**
+- effect는 **자손 → 조상** 순으로 실행
+- 따라서 초기 마운트 시:
+
+```
+1. (자손) 내 컴포넌트 useEffect → pushState 호출  ← 이때 pushState는 아직 네이티브
+2. (조상) AppRouter useEffect → 여기서 pushState 패치  ← 한발 늦음
+```
+
+- 마운트 effect 시점엔 **아직 패치 안 된 네이티브 pushState**가 호출됨 → URL 주소창은 바뀌지만 라우터 동기화 액션이 없어 `useSearchParams`가 옛 값 유지
+- `onClick`은 마운트·패치가 모두 끝난 뒤 실행되므로 패치된 버전 호출 → 정상 동기화
+
+**정리**: "useEffect라서 안 된다"가 아니라, 구체적으로는 **초기 마운트 effect가 Next의 pushState 패치보다 먼저 실행되는 레이스** 때문
+
+**권장 패턴**
+
+- 마운트 시 쿼리스트링 세팅이 필요하면 `pushState` 대신 `router.replace(`?${params}`, { scroll: false })`
+- URL 변화 감지·반응이 목적이면 `usePathname` + `useSearchParams`를 deps에 넣기(링크 클릭, router.push, 뒤로가기까지 한곳에서 포착)
+
+```typescript
+const searchParams = useSearchParams();
+
+useEffect(() => {
+  const category = searchParams.get('category');
+  // URL 변화에 반응하는 로직
+}, [searchParams]);
+```
+
+---
+
+## 한 줄 요약 모음
+
+- `router.back()` 캐시는 Server Action의 `revalidatePath`로 무효화
+- App Router 네비게이션은 내부 액션 큐 + transition, `push`는 Promise 반환 안 함
+- `await`은 비동기를 동기처럼 보이게 하는 문법(non-blocking)
+- 블로킹/논블로킹(제어권) ≠ 동기/비동기(결과 처리 방식)
+- 우선순위: 동기 > 마이크로태스크(Promise) > 매크로태스크(setTimeout)
+- 큐는 여러 개지만 콜 스택(실행 주체)이 하나라서 순차 처리
+- 파일 분리·번들링은 실행 순서를 바꾸지 않음(예외: top-level await)
+- 라이프사이클: 렌더 → 커밋 → 페인트 → useEffect
+- effect는 자식 → 부모 순서로 실행
+- setState는 DOM을 직접 바꾸지 않고 리렌더 파이프라인을 트리거
+- pushState + useEffect 문제는 조상(AppRouter)의 패치가 자손의 호출보다 늦는 마운트 레이스
