@@ -76,7 +76,7 @@ function resolveDispatcher() {
 
 그럼 resolveDispatcher 함수는 어떤 구조인지 알아보겠습니다.
 
-resolveDispatcher 함수는 어디선가 ReactCurrentDispatcher 라는 친구를 가져와 ReactCurrentDispatcher의 current 값을 할당받습니다.
+resolveDispatcher 함수는 어디선가 ReactCurrentDispatcher라는 친구를 가져와 ReactCurrentDispatcher의 current 값을 할당받습니다.
 
  
 
@@ -161,7 +161,7 @@ const [state, setState] = useState(0);
 
 여기서 중요한건, **App도 jsx를 반환하는 함수**라는 겁니다. 즉, 렌더링이 시작되면 이 App 함수가 호출되어 새로운 jsx을 반환합니다.
 
-`react 모듈` 코드를 보면, useState 밖에 전역으로 선언된 \_value가 있습니다.
+`react 모듈` 코드를 보면, useState밖에 전역으로 선언된 \_value가 있습니다.
 
 ```js
 let _value;
@@ -228,7 +228,7 @@ const setState = (newState) => {
 
 해당 로직이 실행됩니다.
 
-즉 setState 인자로 1이 들어왔으므로 \_value = 1 을 통해 \_value에 1을 할당하고
+즉 setState 인자로 1이 들어왔으므로 \_value = 1을 통해 \_value에 1을 할당하고
 useState가 현재 시점의 \_value(1)와 setState를 배열 형태로 반환합니다.
 
 마지막으로 두 번째 실행된 App 함수 내부에서 useState가 반환한 값을 비구조화 할당으로 추출해 변수에 할당합니다.
@@ -239,7 +239,7 @@ useState가 현재 시점의 \_value(1)와 setState를 배열 형태로 반환�
 const [state, setState] = useState(0);
 ```
 
-보시는 것처럼 우리는 const 로 변수를 할당합니다. const는 상수이기 때문에 변하지 않죠.
+보시는 것처럼 우리는 const로 변수를 할당합니다. const는 상수이기 때문에 변하지 않죠.
 
 즉 useState는 반환할 **react 모듈의 \_value**를 변경시키고, 컴포넌트를 리렌더링 시킵니다.
 

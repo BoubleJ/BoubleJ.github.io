@@ -249,7 +249,7 @@ toast.error(message)
 
 조금 더 복잡한 요구사항에 대응해봅시다.
 
-댓글 등록, 신고, 추천, 차단에 대한 성공, 실패(status 상태코드에 따라) 를 상황에 맞게 토스트창에 노출시켜야하는 요구사항이 들어왔습니다. 
+댓글 등록, 신고, 추천, 차단에 대한 성공, 실패(status 상태코드에 따라)를 상황에 맞게 토스트창에 노출시켜야하는 요구사항이 들어왔습니다. 
 
 이런 다양한 유저케이스는 switch문 난사할 수 없으니 상술했던 것처럼 하나의 객체로 관리해봅시다.
 
@@ -332,9 +332,9 @@ export function isValidCommentInteractionStatus<T extends InteractionType>(
 `(typeof COMMENT_TOAST_MESSAGE)[T]` 코드는 
 
 예를 들어 T가 'write'이면 `{ 200: ..., 401: ..., 429: ... }` 형태가 되고
-`keyof (typeof COMMENT_TOAST_MESSAGE)[T]` 타입은  `200 | 401 | 429` (`COMMENT_TOAST_MESSAGE` 를 as const로 추론했기 때문에 가능) 으로 추출됩니다. 
+`keyof (typeof COMMENT_TOAST_MESSAGE)[T]` 타입은  `200 | 401 | 429` (`COMMENT_TOAST_MESSAGE`를 as const로 추론했기 때문에 가능)으로 추출됩니다. 
 
-그리고 객체 키는 기본적으로 `string | number | symbol`이므로 `Extract<..., number>` 으로 타입을 좁혀 키 중 number 타입만 추출하도록 합니다. 
+그리고 객체 키는 기본적으로 `string | number | symbol`이므로 `Extract<..., number>`으로 타입을 좁혀 키 중 number 타입만 추출하도록 합니다. 
 
 ### 코드를 수정해도 알아서 동기화
 

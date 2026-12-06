@@ -91,7 +91,7 @@ export default function App() {
 결과
 위 결과를 통해 e.nativeEvent.currentTarget이 root Node임을 확인할 수 있습니다.
 즉 리액트는 이벤트 위임(Event Delegation) 방식을 통해 이벤트를 처리합니다.
-특정 컴포넌트의 버튼에서 클릭 이벤트가 발생하더라도, 실제로 이벤트 핸들러는 해당 버튼에 붙어있는 것이 아닌 root DOM Container 에 붙어있게 되는 것입니다.
+특정 컴포넌트의 버튼에서 클릭 이벤트가 발생하더라도, 실제로 이벤트 핸들러는 해당 버튼에 붙어있는 것이 아닌 root DOM Container에 붙어있게 되는 것입니다.
 
 ### 왜 이런 업데이트를 진행했을까요?
 

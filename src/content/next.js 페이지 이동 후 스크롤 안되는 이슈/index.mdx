@@ -86,7 +86,7 @@ function topOfElementInViewport(element: HTMLElement, viewportHeight: number) {
           }
 ```
 
-topOfElementInViewport 함수는 엘리먼트와 viewportHeight 를 인자로 받습니다
+topOfElementInViewport 함수는 엘리먼트와 viewportHeight를 인자로 받습니다
 
 인자로 받은 요소와 viewport 거리를 계산해서 rect.top 값이 양수 or 0이면 next는 해당 요소가 아직 viewport내 존재한다 판단해 페이지 이동 시 스크롤을 유지합니다. (불필요한 스크롤 방지를 위한 최적화)
 

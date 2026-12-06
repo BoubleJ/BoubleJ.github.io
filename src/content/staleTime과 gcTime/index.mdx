@@ -54,7 +54,7 @@ React Query는 서버 데이터 상태를 관리하기 위한 시간 세팅 기�
 
 데이터가 fresh → stale 상태로 변경되는 데 걸리는 시간입니다.
 
-만약 `staleTime : 3000` 으로 설정하면 서버 데이터는 5분 뒤에 stale상태가 되는 것이죠. 
+만약 `staleTime : 3000`으로 설정하면 서버 데이터는 5분 뒤에 stale상태가 되는 것이죠. 
 
 만약 fresh 상태일 때 refetch를 시도한다면 캐시된 데이터(fresh 상태) 반환해줍니다.
 > 단 React Query 설정에 따라 달라집니다. 별도 설정을 통해 캐시된 데이터가 아닌 서버 데이터를 불러올 수 도 있습니다. 
@@ -80,14 +80,14 @@ stale상태를 활용한다면 데이터를 다시 불러오는 그 비어있는
 
 특정 컴포넌트가 unmount(페이지 전환 등으로 화면에서 사라질 때) 되면 사용된 데이터는 inactive상태로 바뀌고, 이때 데이터는 gcTime만큼 유지됩니다.
 
-만약 `gcTime : 3000` 으로 설정하면 컴포넌트가 unmount 된 이후 5분 동안은 해당 데이터는 inactive상태로 캐싱되어있는 것이죠. 
+만약 `gcTime : 3000`으로 설정하면 컴포넌트가 unmount 된 이후 5분 동안은 해당 데이터는 inactive상태로 캐싱되어있는 것이죠. 
 
 gcTime 이후 데이터는 가비지 콜렉터로 수집되어 메모리에서 해제됩니다. 즉 delete 상태가 됩니다. 
 
 delete 상태 데이터는 캐싱되지 않고 삭제됩니다. 
 
 
-> React Query v5 버전부터 cache Time -> gcTime 으로 명청이 변경됐습니다.   cache Time은 더 이상 쓸모없는 데이터로 변경되는 시간을 의미하는데 cache 라는 표현 자체가 어색하다는 의견이 있었다고 하네요.   그래서 새로운 이름 gcTime(Garbage Collection Time)으로 변경되었습니다.
+> React Query v5 버전부터 cache Time -> gcTime으로 명청이 변경됐습니다.   cache Time은 더 이상 쓸모없는 데이터로 변경되는 시간을 의미하는데 cache라는 표현 자체가 어색하다는 의견이 있었다고 하네요.   그래서 새로운 이름 gcTime(Garbage Collection Time)으로 변경되었습니다.
 
 
  

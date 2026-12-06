@@ -188,7 +188,7 @@ UI 자체는 동일한데 말이죠. 단지 로깅 여부 때문에 렌더링 �
 
 그래서 비즈니스 로직과 로깅 로직을 서로 분리하고, 가독성 좋은, 선언적 코드로 구현할 수 있을까 고민하다 [토스 기술 블로그](https://toss.tech/article/engineering-note-5)에서 저희와 비슷한 고민을 한 흔적을 발견했습니다. 
 
-그리고 토스의 방법을 차용해서 `GaEventTag` 이라는 컴포넌트를 새로 만들었어요. 
+그리고 토스의 방법을 차용해서 `GaEventTag`이라는 컴포넌트를 새로 만들었어요. 
 
 
 ```tsx
@@ -229,7 +229,7 @@ export default function GaEventTag<P extends GTMEventPage, S extends GTMEventSec
 }
 ```
 
-[React Children API](https://ko.react.dev/reference/react/Children), [cloneElement API](https://ko.react.dev/reference/react/cloneElement)를 활용해 GaEventTag 가 감싸는 컴포넌트가 단일 엘리먼트인지 판단하고 
+[React Children API](https://ko.react.dev/reference/react/Children), [cloneElement API](https://ko.react.dev/reference/react/cloneElement)를 활용해 GaEventTag가 감싸는 컴포넌트가 단일 엘리먼트인지 판단하고 
 
 cloneElement(child, \{ onClick: handleClick \})으로 자식의 props에 onClick을 덮어쓴 새 엘리먼트를 반환합니다. 
 

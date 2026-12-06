@@ -2,7 +2,7 @@
 date: "2025-12-14"
 title: "선언형으로 다이얼로그 관리하기"
 categories: ["React", "overlay-kit", "shadcn/ui", "Recoil"]
-summary: "Recoil 전역 상태로 관리하던 다이얼로그를 overlay-kit 과 shadcn/ui 로 재설계하고 바텀시트와 앱 백키까지 처리한 과정을 정리했습니다."
+summary: "Recoil 전역 상태로 관리하던 다이얼로그를 overlay-kit과 shadcn/ui로 재설계하고 바텀시트와 앱 백키까지 처리한 과정을 정리했습니다."
 thumbnail: "./thumbnail.png"
 ---
 다이얼로그는 대부분의 웹사이트에서 사용되는 대표적인 UX 요소 중 하나입니다. 그만큼 웹을 구성하는 데 있어 중요도가 높고 다양한 상황에서 활용되기 때문에 관리 방식도 다양한데요. 동시에 구현과 관리가 까다로운 컴포넌트이기도 합니다.
@@ -90,11 +90,11 @@ export type ModalState =
 
 ### 2. 페이지 이동 시 다이얼로그가 닫히지 않는 이슈
 
-Recoil atom 의 값은 컴포넌트가 아니라 `RecoilRoot` 에 저장되기 때문에 atom 을 쓰는 컴포넌트가 언마운트되어도 초기화되지 않습니다. 그래서 다이얼로그가 열린 상태에서 뒤로 가기나 `router.push` 로 페이지를 이동해도 다이얼로그가 닫히지 않았어요.
+Recoil atom의 값은 컴포넌트가 아니라 `RecoilRoot`에 저장되기 때문에 atom을 쓰는 컴포넌트가 언마운트되어도 초기화되지 않습니다. 그래서 다이얼로그가 열린 상태에서 뒤로 가기나 `router.push`로 페이지를 이동해도 다이얼로그가 닫히지 않았어요.
 
 페이지는 바뀌었는데 이전 페이지에서 띄운 다이얼로그가 화면에 그대로 남아 있는 버그가 있었죠.
 
-이 버그를 해결하는 방법으론 `window.location` 처리로 하드 네비게이션하는 방법이 있는데요. 이러면 Next.js 에서 제공하는 소프트 네비게이션을 쓸 수 없기 때문에 Next.js 프레임워크를 사용하는 의미가 퇴색된다고 볼 수 있습니다. 때문에 이 방법은 딱히 좋은 방법이 아닙니다.
+이 버그를 해결하는 방법으론 `window.location` 처리로 하드 네비게이션하는 방법이 있는데요. 이러면 Next.js에서 제공하는 소프트 네비게이션을 쓸 수 없기 때문에 Next.js 프레임워크를 사용하는 의미가 퇴색된다고 볼 수 있습니다. 때문에 이 방법은 딱히 좋은 방법이 아닙니다.
 
 이러한 문제점을 개선하고자 다이얼로그 인터페이스를 재설계하기로 했습니다.
 
@@ -108,29 +108,29 @@ Recoil atom 의 값은 컴포넌트가 아니라 `RecoilRoot` 에 저장되기 �
 
 
 
-## shadcn 을 고른 이유
+## shadcn을 고른 이유
 
 
 
-먼저 shadcn 을 고른 이유는 네 가지입니다.
+먼저 shadcn을 고른 이유는 네 가지입니다.
 
-첫 번째로 Next.js 와 Tailwind CSS 를 쓰는 프로젝트에서 많이 쓰이는 컴포넌트 라이브러리입니다. 커뮤니티가 활발해서 유지보수가 중단되어 deprecated 될 가능성이 낮다고 판단했습니다.
+첫 번째로 Next.js와 Tailwind CSS를 쓰는 프로젝트에서 많이 쓰이는 컴포넌트 라이브러리입니다. 커뮤니티가 활발해서 유지보수가 중단되어 deprecated 될 가능성이 낮다고 판단했습니다.
 
-두 번째로 커스터마이징이 자유롭습니다. shadcn 은 컴포넌트를 패키지로 설치해서 쓰지 않고 CLI 로 컴포넌트 코드를 프로젝트에 복사해 오는 방식인데요. 마크업과 스타일 코드가 프로젝트 안에 있어서 서비스 디자인과 요구사항에 맞게 바꾸기 쉽습니다.
+두 번째로 커스터마이징이 자유롭습니다. shadcn은 컴포넌트를 패키지로 설치해서 쓰지 않고 CLI로 컴포넌트 코드를 프로젝트에 복사해 오는 방식인데요. 마크업과 스타일 코드가 프로젝트 안에 있어서 서비스 디자인과 요구사항에 맞게 바꾸기 쉽습니다.
 
-세 번째로 접근성을 직접 구현하지 않아도 됩니다. shadcn 다이얼로그는 Radix UI 를 기반으로 만들어져 있는데요. 다이얼로그 포커스 처리와 Tab 키 이동과 ESC 키 닫기 처리 같은 접근성 처리가 Radix UI 에 이미 구현되어 있습니다.
+세 번째로 접근성을 직접 구현하지 않아도 됩니다. shadcn 다이얼로그는 Radix UI를 기반으로 만들어져 있는데요. 다이얼로그 포커스 처리와 Tab 키 이동과 ESC 키 닫기 처리 같은 접근성 처리가 Radix UI에 이미 구현되어 있습니다.
 
-네 번째로 사내 서비스에서 이미 shadcn 을 도입하기 시작한 상태였습니다. 여러 컴포넌트 라이브러리를 함께 쓰기보다는 하나로 통일하는 편이 낫다고 판단했어요.
+네 번째로 사내 서비스에서 이미 shadcn을 도입하기 시작한 상태였습니다. 여러 컴포넌트 라이브러리를 함께 쓰기보다는 하나로 통일하는 편이 낫다고 판단했어요.
 
 
 
-## overlay-kit 을 고른 이유
+## overlay-kit을 고른 이유
 
-overlay-kit 을 고른 이유는 두 가지입니다.
+overlay-kit을 고른 이유는 두 가지입니다.
 
-첫 번째로 오버레이를 선언적으로 관리합니다. 사용처는 열림 상태를 state 로 들고 있지 않고 `overlay.open` 에 띄울 요소만 넘기면 됩니다. overlay-kit 은 넘겨받은 함수에 `isOpen` 과 `close` 를 넘겨 호출만 담당할 뿐 그 요소가 다이얼로그인지 바텀시트인지는 확인하지 않는데요. 오버레이를 열고 닫는 로직과 오버레이 UI 가 분리되어 있어서 다이얼로그와 바텀시트 등 다양한 오버레이 컴포넌트를 동일한 방식으로 띄울 수 있습니다.
+첫 번째로 오버레이를 선언적으로 관리합니다. 사용처는 열림 상태를 state로 들고 있지 않고 `overlay.open`에 띄울 요소만 넘기면 됩니다. overlay-kit은 넘겨받은 함수에 `isOpen`과 `close`를 넘겨 호출만 담당할 뿐 그 요소가 다이얼로그인지 바텀시트인지는 확인하지 않는데요. 오버레이를 열고 닫는 로직과 오버레이 UI가 분리되어 있어서 다이얼로그와 바텀시트 등 다양한 오버레이 컴포넌트를 동일한 방식으로 띄울 수 있습니다.
 
-두 번째로 여러 오버레이를 겹쳐 띄울 수 있습니다. overlay-kit 은 연 순서대로 오버레이 id 를 배열에 쌓고 그 순서대로 렌더링합니다. 그래서 오버레이를 띄운 순서대로 화면에 쌓이는 것을 보장할 수 있죠.
+두 번째로 여러 오버레이를 겹쳐 띄울 수 있습니다. overlay-kit은 연 순서대로 오버레이 id를 배열에 쌓고 그 순서대로 렌더링합니다. 그래서 오버레이를 띄운 순서대로 화면에 쌓이는 것을 보장할 수 있죠.
 
 
 
@@ -188,7 +188,7 @@ export function DialogDemo() {
 
 컴파운드 컴포넌트 패턴으로 다이얼로그 구조를 잡고 `DialogTrigger`로 열기까지 라이브러리가 처리해 주어 그대로 가져다 쓰기 편합니다. 다만 위 예시는 **비제어(Uncontrolled)** 방식입니다. `DialogTrigger`에 의해 내부에서 열림/닫힘이 관리되므로 부모에서 `open` 상태를 제어하지 않습니다.
 
-저희 서비스에서는 다이얼로그를 **제어 컴포넌트(Controlled)** 형태로 쓰는 편이 더 맞다고 판단했습니다. overlay-kit 이 다이얼로그 컴포넌트에 `isOpen` 과 `close` 를 넘겨서 열림 상태를 바깥에서 제어하기 때문입니다. 그래서 shadcn 다이얼로그의 기반인 Radix UI 의 [공식 문서](https://www.radix-ui.com/primitives/docs/components/dialog#examples)에서 제어 방식 사용 예시를 찾았습니다.
+저희 서비스에서는 다이얼로그를 **제어 컴포넌트(Controlled)** 형태로 쓰는 편이 더 맞다고 판단했습니다. overlay-kit이 다이얼로그 컴포넌트에 `isOpen`과 `close`를 넘겨서 열림 상태를 바깥에서 제어하기 때문입니다. 그래서 shadcn 다이얼로그의 기반인 Radix UI의 [공식 문서](https://www.radix-ui.com/primitives/docs/components/dialog#examples)에서 제어 방식 사용 예시를 찾았습니다.
 
 ```ts
 import * as React from "react";
@@ -249,7 +249,7 @@ export { Dialog, DialogTitle, DialogButtonFooter, DialogButton, DialogDescriptio
 
 ```
 
-이 래퍼와 함께 다이얼로그 제목을 나타내는 `DialogTitle` 과 본문을 나타내는 `DialogDescription` 과 버튼 영역을 나타내는 `DialogButtonFooter` 와 `DialogButton` 을 만들었습니다. 이 블록들을 조합해 실제로 노출할 다이얼로그 컴포넌트를 만듭니다. 예를 들어 확인 다이얼로그는 아래처럼 만들 수 있습니다.
+이 래퍼와 함께 다이얼로그 제목을 나타내는 `DialogTitle`과 본문을 나타내는 `DialogDescription`과 버튼 영역을 나타내는 `DialogButtonFooter`와 `DialogButton`을 만들었습니다. 이 블록들을 조합해 실제로 노출할 다이얼로그 컴포넌트를 만듭니다. 예를 들어 확인 다이얼로그는 아래처럼 만들 수 있습니다.
 
 ```tsx
 export default function ConfirmDialog({ open, onConfirm, message, title, buttonText = '확인' }: ConfirmDialogProps) {
@@ -269,7 +269,7 @@ export default function ConfirmDialog({ open, onConfirm, message, title, buttonT
 
 ## 접근성 트러블슈팅
 
-Radix UI 의 접근성 처리 덕분에 구현 중에 놓친 부분을 발견하기도 했습니다.
+Radix UI의 접근성 처리 덕분에 구현 중에 놓친 부분을 발견하기도 했습니다.
 
 사내 다이얼로그 디자인 시안은 다이얼로그 제목이 있는 케이스, 없는 케이스 둘 다 존재했는데요. 그래서 제목이 있을 때만 shadcn의 `DialogTitle`을 사용했는데 개발 중 콘솔에 에러가 찍히는 것을 발견했습니다.
 
@@ -313,11 +313,11 @@ function DialogTitle({ title, className }: DialogTitleProps) {
 
 ## 오버레이 훅 제작
 
-다이얼로그 UI 를 만들었으니 이제 overlay-kit 으로 다이얼로그를 띄워 보겠습니다.
+다이얼로그 UI를 만들었으니 이제 overlay-kit으로 다이얼로그를 띄워 보겠습니다.
 
 ### OverlayProvider 연결
 
-overlay-kit 을 쓰려면 앱 최상단을 `OverlayProvider` 로 감싸야 합니다. 저희는 `DialogProvider` 컴포넌트를 만들어 루트 layout.tsx 에서 감쌌습니다.
+overlay-kit을 쓰려면 앱 최상단을 `OverlayProvider`로 감싸야 합니다. 저희는 `DialogProvider` 컴포넌트를 만들어 루트 layout.tsx에서 감쌌습니다.
 
 ```tsx
 export default function DialogProvider({ children }: PropsWithChildren) {
@@ -325,19 +325,19 @@ export default function DialogProvider({ children }: PropsWithChildren) {
 }
 ```
 
-`OverlayProvider` 를 바로 쓰지 않고 한 번 감싼 이유는 뒤에서 다룰 앱 백키 처리와 라우트 전환 처리를 이 컴포넌트 안에 넣기 위해서입니다.
+`OverlayProvider`를 바로 쓰지 않고 한 번 감싼 이유는 뒤에서 다룰 앱 백키 처리와 라우트 전환 처리를 이 컴포넌트 안에 넣기 위해서입니다.
 
 ### useOverlay 훅
 
-overlay-kit 의 `overlay` 객체는 사용처에서 바로 import 해서 쓸 수도 있습니다. 다만 오버레이를 좀 더 우아하게 쓰기 위해선 추가 작업이 필요했는데요. overlay-kit 은 오버레이를 닫는 메서드로 `close` 와 `unmount` 를 따로 제공합니다. `close` 를 호출하면 `isOpen` 이 false 로 바뀌고 오버레이 컴포넌트의 닫기 애니메이션이 동작하는 걸 볼 수 있습니다.
+overlay-kit의 `overlay` 객체는 사용처에서 바로 import 해서 쓸 수도 있습니다. 다만 오버레이를 좀 더 우아하게 쓰기 위해선 추가 작업이 필요했는데요. overlay-kit은 오버레이를 닫는 메서드로 `close`와 `unmount`를 따로 제공합니다. `close`를 호출하면 `isOpen`이 false로 바뀌고 오버레이 컴포넌트의 닫기 애니메이션이 동작하는 걸 볼 수 있습니다.
 
-그럼 `unmount` 는 왜 필요할까요? `close` 만 호출해도 오버레이가 잘 닫히는데 말이죠.
+그럼 `unmount`는 왜 필요할까요? `close`만 호출해도 오버레이가 잘 닫히는데 말이죠.
 
-`close` 는 `isOpen` 을 false 로 바꾸기만 하고 요소를 지우지 않습니다. 그래서 화면에서는 오버레이가 닫히지만 오버레이를 열 때마다 닫힌 요소가 `OverlayProvider` 안에 계속 쌓입니다.
+`close`는 `isOpen`을 false로 바꾸기만 하고 요소를 지우지 않습니다. 그래서 화면에서는 오버레이가 닫히지만 오버레이를 열 때마다 닫힌 요소가 `OverlayProvider` 안에 계속 쌓입니다.
 
-이 문제를 해결하려면 `unmount` 로 오버레이 요소를 지워야 합니다. 하지만 `close` 와 `unmount` 를 동시에 호출하면 닫기 애니메이션이 보이지 않습니다. `unmount` 는 요소를 바로 없애는 메서드라서 애니메이션이 끝나기 전에 오버레이가 화면에서 사라지기 때문이죠.
+이 문제를 해결하려면 `unmount`로 오버레이 요소를 지워야 합니다. 하지만 `close`와 `unmount`를 동시에 호출하면 닫기 애니메이션이 보이지 않습니다. `unmount`는 요소를 바로 없애는 메서드라서 애니메이션이 끝나기 전에 오버레이가 화면에서 사라지기 때문이죠.
 
-때문에 애니메이션을 보여주면서 닫힌 요소가 쌓이지 않도록 `close` 를 호출하고 닫기 애니메이션이 끝나는 0.3초 뒤에 `unmount` 를 호출하도록 구현했습니다. 그리고 이 로직은 모든 오버레이에 공통으로 적용되어야 하므로 `useOverlay` 훅 안에서 처리하도록 했습니다.
+때문에 애니메이션을 보여주면서 닫힌 요소가 쌓이지 않도록 `close`를 호출하고 닫기 애니메이션이 끝나는 0.3초 뒤에 `unmount`를 호출하도록 구현했습니다. 그리고 이 로직은 모든 오버레이에 공통으로 적용되어야 하므로 `useOverlay` 훅 안에서 처리하도록 했습니다.
 
 ```tsx
 const CLOSE_ANIMATION_DURATION = 300
@@ -358,9 +358,9 @@ export default function useOverlay() {
 }
 ```
 
-`open` 은 다이얼로그 요소를 만드는 함수를 받습니다. 이 함수는 `isOpen` 과 `close` 를 인자로 받아 다이얼로그 컴포넌트에 넘깁니다.
+`open`은 다이얼로그 요소를 만드는 함수를 받습니다. 이 함수는 `isOpen`과 `close`를 인자로 받아 다이얼로그 컴포넌트에 넘깁니다.
 
-타입도 좀 더 우아하게 추론되도록 해봅시다. 사용처에서 `isOpen` 과 `close` 의 타입을 매번 적지 않아도 되도록 `open` 에 붙일 타입을 따로 만들었습니다.
+타입도 좀 더 우아하게 추론되도록 해봅시다. 사용처에서 `isOpen`과 `close`의 타입을 매번 적지 않아도 되도록 `open`에 붙일 타입을 따로 만들었습니다.
 
 ```tsx
 type RenderProps = Pick<ComponentProps<OverlayAsyncControllerComponent<void>>, 'isOpen' | 'close'>
@@ -368,9 +368,9 @@ type RenderProps = Pick<ComponentProps<OverlayAsyncControllerComponent<void>>, '
 type OpenOverlay = (createOverlayElement: (props: RenderProps) => JSX.Element) => Promise<void>
 ```
 
-`RenderProps` 는 다이얼로그 컴포넌트가 받는 `isOpen` 과 `close` 의 타입입니다. 직접 정의하지 않고 overlay-kit 타입에서 꺼내 썼는데요. overlay-kit 이 타입을 바꾸면 이 타입도 같이 바뀌고 맞지 않는 곳은 훅이나 사용처에서 컴파일 에러로 드러납니다.
+`RenderProps`는 다이얼로그 컴포넌트가 받는 `isOpen`과 `close`의 타입입니다. 직접 정의하지 않고 overlay-kit 타입에서 꺼내 썼는데요. overlay-kit이 타입을 바꾸면 이 타입도 같이 바뀌고 맞지 않는 곳은 훅이나 사용처에서 컴파일 에러로 드러납니다.
 
-`open` 에 `OpenOverlay` 타입을 붙여 두었기 때문에 사용처에서는 `overlay.open(({ isOpen, close }) => ...)` 처럼 인자만 꺼내 쓰면 됩니다. `isOpen` 과 `close` 의 타입은 `RenderProps` 에서 추론됩니다.
+`open`에 `OpenOverlay` 타입을 붙여 두었기 때문에 사용처에서는 `overlay.open(({ isOpen, close }) => ...)`처럼 인자만 꺼내 쓰면 됩니다. `isOpen`과 `close`의 타입은 `RenderProps`에서 추론됩니다.
 
 ### 사용처
 
@@ -384,9 +384,9 @@ const openConfirmDialog = () => {
 }
 ```
 
-사용처는 열림 상태를 state 로 들고 있지 않습니다. 열림 상태는 overlay-kit 의 `OverlayProvider` 가 따로 관리하기 때문이죠.
+사용처는 열림 상태를 state로 들고 있지 않습니다. 열림 상태는 overlay-kit의 `OverlayProvider`가 따로 관리하기 때문이죠.
 
-`open` 은 Promise 를 반환하고 `close` 가 호출되면 resolve 됩니다. 그래서 다이얼로그가 닫힌 다음에 실행할 로직은 `await` 뒤에 쓰면 됩니다.
+`open`은 Promise를 반환하고 `close`가 호출되면 resolve 됩니다. 그래서 다이얼로그가 닫힌 다음에 실행할 로직은 `await` 뒤에 쓰면 됩니다.
 
 ```tsx
 await overlay.open(({ isOpen, close }) => (
@@ -396,11 +396,11 @@ await overlay.open(({ isOpen, close }) => (
 router.push('/login')
 ```
 
-## shadcn drawer 로 바텀시트 만들기
+## shadcn drawer로 바텀시트 만들기
 
-다이얼로그 다음으로 많이 쓰는 오버레이가 바텀시트였는데요. 바텀시트는 shadcn 의 Drawer 컴포넌트로 만들고 다이얼로그와 같은 `useOverlay` 로 띄우도록 설계했습니다.
+다이얼로그 다음으로 많이 쓰는 오버레이가 바텀시트였는데요. 바텀시트는 shadcn의 Drawer 컴포넌트로 만들고 다이얼로그와 같은 `useOverlay`로 띄우도록 설계했습니다.
 
-shadcn Drawer 는 vaul 라이브러리를 기반으로 만들어져 있고 vaul 은 내부에서 Radix UI 의 Dialog 를 사용합니다. 그래서 다이얼로그처럼 `open` 과 `onOpenChange` 를 넘겨 제어 컴포넌트로 쓸 수 있습니다.
+shadcn Drawer는 vaul 라이브러리를 기반으로 만들어져 있고 vaul은 내부에서 Radix UI의 Dialog를 사용합니다. 그래서 다이얼로그처럼 `open`과 `onOpenChange`를 넘겨 제어 컴포넌트로 쓸 수 있습니다.
 
 ### BottomSheet 래퍼
 
@@ -424,13 +424,13 @@ function BottomSheet({ open, onClose, children }: PropsWithChildren<BottomSheetP
 }
 ```
 
-`Dialog` 래퍼와 같은 형태로 구현했습니다. vaul 은 딤을 클릭하거나 바텀시트를 아래로 끌어내리면 `onOpenChange(false)` 를 호출하는데요. 이때 `handleOpenChange` 가 바깥에서 넘겨받은 `onClose` 를 호출하도록 했습니다.
+`Dialog` 래퍼와 같은 형태로 구현했습니다. vaul은 딤을 클릭하거나 바텀시트를 아래로 끌어내리면 `onOpenChange(false)`를 호출하는데요. 이때 `handleOpenChange`가 바깥에서 넘겨받은 `onClose`를 호출하도록 했습니다.
 
-shadcn 공식 예시는 `DrawerTrigger` 버튼으로 바텀시트를 엽니다. 하지만 이미 오버레이를 띄우는 `useOverlay` 훅을 만들어 두었기 때문에 바텀시트도 `DrawerTrigger` 대신 제어 컴포넌트 형식으로 만들어 `overlay.open` 으로 똑같이 열도록 했습니다.
+shadcn 공식 예시는 `DrawerTrigger` 버튼으로 바텀시트를 엽니다. 하지만 이미 오버레이를 띄우는 `useOverlay` 훅을 만들어 두었기 때문에 바텀시트도 `DrawerTrigger` 대신 제어 컴포넌트 형식으로 만들어 `overlay.open`으로 똑같이 열도록 했습니다.
 
 ### 닫기 버튼과 Context
 
-바텀시트 안쪽 블록에서도 `onClose` 가 필요한 경우가 있었는데요. 제목 옆 닫기 버튼처럼 바텀시트를 닫는 요소가 생길 때마다 `onClose` 를 props 로 넘기면 props drilling 이 생깁니다. 그래서 `BottomSheet` 가 받은 `onClose` 를 Context 로 감싸 주입하도록 설계했습니다.
+바텀시트 안쪽 블록에서도 `onClose`가 필요한 경우가 있었는데요. 제목 옆 닫기 버튼처럼 바텀시트를 닫는 요소가 생길 때마다 `onClose`를 props로 넘기면 props drilling이 생깁니다. 그래서 `BottomSheet`가 받은 `onClose`를 Context로 감싸 주입하도록 설계했습니다.
 
 ```tsx
 function BottomSheetTitle({ title, showCloseButton }: BottomSheetTitleProps) {
@@ -457,9 +457,9 @@ function BottomSheetTitle({ title, showCloseButton }: BottomSheetTitleProps) {
 }
 ```
 
-`BottomSheetTitle` 은 Context 에서 `onClose` 를 꺼내 닫기 버튼에 연결합니다. 사용처는 `showCloseButton` 만 넘기면 됩니다.
+`BottomSheetTitle`은 Context에서 `onClose`를 꺼내 닫기 버튼에 연결합니다. 사용처는 `showCloseButton`만 넘기면 됩니다.
 
-제목이 없을 때 `VisuallyHidden` 으로 감싼 제목을 그리도록 한 이유는 다이얼로그와 같습니다. vaul 이 Radix UI Dialog 를 사용하기 때문에 바텀시트에도 제목이 반드시 있어야 하거든요.
+제목이 없을 때 `VisuallyHidden`으로 감싼 제목을 그리도록 한 이유는 다이얼로그와 같습니다. vaul이 Radix UI Dialog를 사용하기 때문에 바텀시트에도 제목이 반드시 있어야 하거든요.
 
 ### 바텀시트 사용처
 
@@ -479,7 +479,7 @@ export default function ComicListBottomSheet({ open, close }: ComicListBottomShe
 overlay.open(({ isOpen, close }) => <ComicListBottomSheet open={isOpen} close={close} />)
 ```
 
-다이얼로그와 같은 방법으로 띄웁니다. overlay-kit 은 넘겨받은 요소가 다이얼로그인지 바텀시트인지 확인하지 않기 때문에 `useOverlay` 를 고치지 않고 바텀시트를 띄울 수 있었습니다.
+다이얼로그와 같은 방법으로 띄웁니다. overlay-kit은 넘겨받은 요소가 다이얼로그인지 바텀시트인지 확인하지 않기 때문에 `useOverlay`를 고치지 않고 바텀시트를 띄울 수 있었습니다.
 
 ## 앱 백키 처리
 
@@ -487,7 +487,7 @@ overlay.open(({ isOpen, close }) => <ComicListBottomSheet open={isOpen} close={c
 
 ### window.callBackPress 브릿지 이벤트
 
-앱팀과 합의해서 `window.callBackPress` 라는 브릿지 이벤트를 등록했는데요. 앱은 하드웨어 백키를 누르면 웹뷰의 `window.callBackPress` 를 호출합니다. 반환값이 `false` 면 앱에서는 뒤로가기를 수행하지 않고 반환값이 `true` 면 뒤로가기를 수행하도록 세팅했습니다.
+앱팀과 합의해서 `window.callBackPress`라는 브릿지 이벤트를 등록했는데요. 앱은 하드웨어 백키를 누르면 웹뷰의 `window.callBackPress`를 호출합니다. 반환값이 `false` 면 앱에서는 뒤로가기를 수행하지 않고 반환값이 `true` 면 뒤로가기를 수행하도록 세팅했습니다.
 
 ```tsx
 const open: OpenOverlay = (createOverlayElement) => {
@@ -510,13 +510,13 @@ const open: OpenOverlay = (createOverlayElement) => {
 }
 ```
 
-오버레이가 열리면 `window.callBackPress` 에 오버레이를 닫는 함수를 등록하도록 구현했습니다. 이 함수는 `false` 를 반환하기 때문에 백키를 누르면 페이지 이동 없이 오버레이만 닫힙니다. 오버레이가 닫히면 `window.callBackPress` 에 `true` 만 반환하는 함수를 등록해서 그 다음 백키부터는 앱이 뒤로가기를 수행하도록 했습니다.
+오버레이가 열리면 `window.callBackPress`에 오버레이를 닫는 함수를 등록하도록 구현했습니다. 이 함수는 `false`를 반환하기 때문에 백키를 누르면 페이지 이동 없이 오버레이만 닫힙니다. 오버레이가 닫히면 `window.callBackPress`에 `true`만 반환하는 함수를 등록해서 그 다음 백키부터는 앱이 뒤로가기를 수행하도록 했습니다.
 
 ### 오버레이가 여러 개 떴을 때
 
-하드웨어 백키까지 구현했으니 오버레이 UX 가 개선된 것 같습니다. 뿌듯하군요. 이제 끝일까요? 오버레이가 여러 개 떴을 때는 어떻게 대응해야 할까요?
+하드웨어 백키까지 구현했으니 오버레이 UX가 개선된 것 같습니다. 뿌듯하군요. 이제 끝일까요? 오버레이가 여러 개 떴을 때는 어떻게 대응해야 할까요?
 
-`window` 는 전역 객체라서 `window.callBackPress` 에는 함수를 하나만 등록할 수 있습니다. 오버레이 A 를 열고 그 위에 오버레이 B 를 열면 B 가 등록한 함수가 A 가 등록한 함수를 덮어씁니다. 이 상태에서 B 를 닫으면 `window.callBackPress` 에 `true` 를 반환하는 함수가 등록되는데요. A 가 아직 열려 있는데도 백키를 누르면 A 가 닫히지 않고 페이지 이동이 일어납니다. 오버레이가 중첩으로 떴을 때 브릿지 이벤트를 오버레이 단위로 제어할 수 없는 거죠.
+`window`는 전역 객체라서 `window.callBackPress`에는 함수를 하나만 등록할 수 있습니다. 오버레이 A를 열고 그 위에 오버레이 B를 열면 B가 등록한 함수가 A가 등록한 함수를 덮어씁니다. 이 상태에서 B를 닫으면 `window.callBackPress`에 `true`를 반환하는 함수가 등록되는데요. A가 아직 열려 있는데도 백키를 누르면 A가 닫히지 않고 페이지 이동이 일어납니다. 오버레이가 중첩으로 떴을 때 브릿지 이벤트를 오버레이 단위로 제어할 수 없는 거죠.
 
 이 문제를 해결하기 위해 스택 자료구조를 채택했습니다. 오버레이를 열 때마다 그 오버레이를 닫는 핸들러를 스택에 쌓고 백키를 누르면 스택 맨 위 핸들러만 호출합니다. 스택 맨 위에는 가장 최근에 연 오버레이의 핸들러가 있으니 해당 오버레이만 닫히는 거죠.
 
@@ -541,9 +541,9 @@ function initializeBackKey() {
 }
 ```
 
-이제 `window.callBackPress` 는 한 번만 등록하고 백키를 누르면 스택 맨 위 핸들러만 호출합니다. 핸들러가 오버레이를 닫으면 `false` 를 반환해서 페이지 이동이 일어나지 않습니다. 오버레이가 열려 있지 않아 스택이 비어 있으면 `true` 를 반환해서 앱이 뒤로가기를 수행합니다.
+이제 `window.callBackPress`는 한 번만 등록하고 백키를 누르면 스택 맨 위 핸들러만 호출합니다. 핸들러가 오버레이를 닫으면 `false`를 반환해서 페이지 이동이 일어나지 않습니다. 오버레이가 열려 있지 않아 스택이 비어 있으면 `true`를 반환해서 앱이 뒤로가기를 수행합니다.
 
-### useOverlay 에 연결하기
+### useOverlay에 연결하기
 
 ```ts
 function pushBackKeyHandler(handler: BackKeyHandler) {
@@ -583,13 +583,13 @@ const open: OpenOverlay = (createOverlayElement) => {
 }
 ```
 
-오버레이를 열 때 백키 핸들러를 스택에 넣고 닫을 때 빼도록 구현했습니다. 백키 핸들러는 `currentClose` 를 호출하기 때문에 버튼으로 닫을 때와 같은 `handleClose` 를 거칩니다. 그래서 백키로 닫아도 닫기 애니메이션이 처리되고 300ms 뒤에 언마운트됩니다.
+오버레이를 열 때 백키 핸들러를 스택에 넣고 닫을 때 빼도록 구현했습니다. 백키 핸들러는 `currentClose`를 호출하기 때문에 버튼으로 닫을 때와 같은 `handleClose`를 거칩니다. 그래서 백키로 닫아도 닫기 애니메이션이 처리되고 300ms 뒤에 언마운트됩니다.
 
 ### 오버레이를 연 적 없는 화면의 백키
 
-`pushBackKeyHandler` 가 `initializeBackKey` 를 호출하기 때문에 `window.callBackPress` 는 오버레이를 처음 열 때 등록되는데요. 그래서 오버레이를 연 적 없는 화면에서는 `window.callBackPress` 가 등록되어 있지 않아 하드웨어 백키를 눌러도 앱이 뒤로가기를 수행하지 않는 문제가 있었습니다.
+`pushBackKeyHandler`가 `initializeBackKey`를 호출하기 때문에 `window.callBackPress`는 오버레이를 처음 열 때 등록되는데요. 그래서 오버레이를 연 적 없는 화면에서는 `window.callBackPress`가 등록되어 있지 않아 하드웨어 백키를 눌러도 앱이 뒤로가기를 수행하지 않는 문제가 있었습니다.
 
-이 문제를 해결하려고 앱 환경에서만 `initializeBackKey` 를 호출하는 `initializeAppBackKey` 를 만들고 `DialogProvider` 가 마운트될 때 실행하도록 했습니다.
+이 문제를 해결하려고 앱 환경에서만 `initializeBackKey`를 호출하는 `initializeAppBackKey`를 만들고 `DialogProvider`가 마운트될 때 실행하도록 했습니다.
 
 ```ts
 export function initializeAppBackKey() {
@@ -604,17 +604,17 @@ useEffect(() => {
 }, [])
 ```
 
-이렇게 하면 오버레이를 한 번도 열지 않은 화면에서도 `window.callBackPress` 가 등록되어 있습니다. 이때 백키를 누르면 스택이 비어 있으니 `true` 를 반환하고 앱이 뒤로가기를 수행합니다.
+이렇게 하면 오버레이를 한 번도 열지 않은 화면에서도 `window.callBackPress`가 등록되어 있습니다. 이때 백키를 누르면 스택이 비어 있으니 `true`를 반환하고 앱이 뒤로가기를 수행합니다.
 
 ## 라우트 전환 시 다이얼로그 정리
 
-글 앞부분에서 기존 다이얼로그는 페이지를 이동해도 닫히지 않는 문제가 있었다고 말씀드렸는데요. overlay-kit 을 쓰면 이 문제가 해결될까요?
+글 앞부분에서 기존 다이얼로그는 페이지를 이동해도 닫히지 않는 문제가 있었다고 말씀드렸는데요. overlay-kit을 쓰면 이 문제가 해결될까요?
 
-overlay-kit 만으로는 해결되지 않습니다. `OverlayProvider` 는 루트 layout.tsx 에 있어서 페이지를 이동해도 언마운트되지 않습니다. 열린 오버레이 목록도 `OverlayProvider` 의 state 에 담겨 있어서 페이지가 바뀌어도 그대로 남습니다. 그래서 다이얼로그가 열린 상태에서 브라우저 뒤로가기로 이전 페이지로 이동하면 다이얼로그가 화면에 그대로 떠 있습니다.
+overlay-kit만으로는 해결되지 않습니다. `OverlayProvider`는 루트 layout.tsx에 있어서 페이지를 이동해도 언마운트되지 않습니다. 열린 오버레이 목록도 `OverlayProvider`의 state에 담겨 있어서 페이지가 바뀌어도 그대로 남습니다. 그래서 다이얼로그가 열린 상태에서 브라우저 뒤로가기로 이전 페이지로 이동하면 다이얼로그가 화면에 그대로 떠 있습니다.
 
-### pathname 이 바뀔 때 오버레이 정리
+### pathname이 바뀔 때 오버레이 정리
 
-그래서 `DialogProvider` 에서 pathname 이 바뀔 때 `overlay.unmountAll` 을 호출해 열려 있는 오버레이를 모두 언마운트하도록 구현했습니다.
+그래서 `DialogProvider`에서 pathname이 바뀔 때 `overlay.unmountAll`을 호출해 열려 있는 오버레이를 모두 언마운트하도록 구현했습니다.
 
 ```tsx
 export default function DialogProvider({ children }: PropsWithChildren) {
@@ -634,19 +634,19 @@ export default function DialogProvider({ children }: PropsWithChildren) {
 }
 ```
 
-`pathname` 을 의존성 배열에 넣었기 때문에 페이지를 이동하면 이전 effect 의 cleanup 이 실행되고 `overlay.unmountAll` 이 호출됩니다.
+`pathname`을 의존성 배열에 넣었기 때문에 페이지를 이동하면 이전 effect의 cleanup이 실행되고 `overlay.unmountAll`이 호출됩니다.
 
-### effect 본문이 아닌 cleanup 에서 호출한 이유
+### effect 본문이 아닌 cleanup에서 호출한 이유
 
-`overlay.unmountAll` 을 effect 본문에서 호출하면 문제가 생기는 경우가 있는데요. 페이지 진입 시 바로 팝업이 노출되어야 하는 경우입니다.
+`overlay.unmountAll`을 effect 본문에서 호출하면 문제가 생기는 경우가 있는데요. 페이지 진입 시 바로 팝업이 노출되어야 하는 경우입니다.
 
-React 는 effect 를 실행할 때 자식 컴포넌트의 effect 를 부모보다 먼저 실행합니다. effect 본문에서 `overlay.unmountAll` 을 호출하면 새 페이지가 마운트 effect 에서 연 팝업을 부모인 `DialogProvider` 가 바로 언마운트합니다. 팝업이 뜨자마자 사라지는 거죠.
+React는 effect를 실행할 때 자식 컴포넌트의 effect를 부모보다 먼저 실행합니다. effect 본문에서 `overlay.unmountAll`을 호출하면 새 페이지가 마운트 effect에서 연 팝업을 부모인 `DialogProvider`가 바로 언마운트합니다. 팝업이 뜨자마자 사라지는 거죠.
 
-React 는 effect 를 다시 실행할 때 이전 effect 의 cleanup 을 모두 실행한 다음 새 effect 를 실행합니다. 그래서 `overlay.unmountAll` 을 cleanup 에서 호출하면 이전 페이지의 오버레이를 먼저 정리하고 그 다음에 새 페이지가 팝업을 엽니다.
+React는 effect를 다시 실행할 때 이전 effect의 cleanup을 모두 실행한 다음 새 effect를 실행합니다. 그래서 `overlay.unmountAll`을 cleanup에서 호출하면 이전 페이지의 오버레이를 먼저 정리하고 그 다음에 새 페이지가 팝업을 엽니다.
 
 # 마치며
 
-오버레이는 유저 인터랙션과 연관성이 깊은 만큼 구현할 때도 신경 써야 할 것이 많은 것 같습니다. 서비스를 이용하는 유저에게 더 나은 UX 를 제공하기 위해 고민해 볼 수 있었던 좋은 경험이었습니다.
+오버레이는 유저 인터랙션과 연관성이 깊은 만큼 구현할 때도 신경 써야 할 것이 많은 것 같습니다. 서비스를 이용하는 유저에게 더 나은 UX를 제공하기 위해 고민해 볼 수 있었던 좋은 경험이었습니다.
 
 <details>
 

@@ -129,7 +129,7 @@ export function useSuspenseInfiniteQuery<
 
 ```
 
-useSuspenseInfiniteQuery는 useBaseQuery를 호출하는데요. suspense: true 로 세팅되어있는 것을 볼 수 있습니다. 즉 useSuspenseInfiniteQuery 내부에서 useBaseQuery가 Promise를 throw 하도록 동작합니다.
+useSuspenseInfiniteQuery는 useBaseQuery를 호출하는데요. suspense: true로 세팅되어있는 것을 볼 수 있습니다. 즉 useSuspenseInfiniteQuery 내부에서 useBaseQuery가 Promise를 throw 하도록 동작합니다.
 
 이 훅 자체는 use client이지만, Next.js App Router에서는 서버에서 클라이언트 컴포넌트를 한 번 렌더링한 뒤 그 결과를 직렬화해 클라이언트로 보내기 때문에, 서버 렌더링 과정에서 useSuspenseInfiniteQuery가 호출되고 이때 Suspense를 위해 Promise를 throw 하게 됩니다.
 
@@ -235,7 +235,7 @@ const result: QueryObserverBaseResult = {
 
 캐시에 데이터가 없거나 아직 fetch가 끝나지 않았으면 query.state에서 status가 'pending'으로 넘어오는데, 이때 isPending이 true가 되고, 이 값이 반환되는 result 객체에 들어갑니다.
 
-즉 createResult에서 status === 'pending'이면 isPending: true가 되고 상단 result.isPending === true 가 true가 됩니다. 
+즉 createResult에서 status === 'pending'이면 isPending: true가 되고 상단 result.isPending === true가 true가 됩니다. 
 
 
 ### 6. Promise를 만드는 fetchOptimistic: [suspense.ts](https://github.com/TanStack/query/blob/c1142b923b95ea99ca7d81d7f7d58758c10ddd82/packages/react-query/src/suspense.ts)
@@ -272,7 +272,7 @@ export const fetchOptimistic = <
   }
 ```
 
-fetchOptimistic은 캐시에 쿼리를 build하고 query.fetch()를 호출한 뒤, 그 Promise를 createResult로 이어서 반환합니다. 그리고 이 함수는 상술했듯이 throw fetchOptimistic 로 promise를 throw 합니다.
+fetchOptimistic은 캐시에 쿼리를 build하고 query.fetch()를 호출한 뒤, 그 Promise를 createResult로 이어서 반환합니다. 그리고 이 함수는 상술했듯이 throw fetchOptimistic로 promise를 throw 합니다.
 
 
 ## 정리
@@ -294,7 +294,7 @@ export function useQuery(options: UseQueryOptions, queryClient?: QueryClient) {
   return useBaseQuery(options, QueryObserver, queryClient)
 }
 ```
-useQuery는 기본값으로 suspense: false 입니다.
+useQuery는 기본값으로 suspense: false입니다.
 
 즉, 옵션에 suspense: true를 명시하지 않으면 useBaseQuery가 Promise를 throw 하지 않고, isLoading, error, data 같은 플래그를 통해 상태를 표현합니다.
 
